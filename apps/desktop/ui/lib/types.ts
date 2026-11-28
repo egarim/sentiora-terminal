@@ -35,6 +35,8 @@ export interface SessionDescriptor {
   promptPattern: string | null;
   /** Bridge session id of the parent, or null for a root (issue #35). */
   parent?: string | null;
+  /** True once a human has displaced the agent's owner token (#4). */
+  takenOver?: boolean;
   state: LifecycleState;
   revision: number;
   cols: number;

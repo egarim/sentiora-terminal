@@ -27,6 +27,9 @@ export function StatusBar({ pane, descriptor, info, animation }: Props) {
         {pane?.backendLost ? <span className="chip chip--fatal">backend lost</span> : null}
         {pane && pane.writeErrors > 0 ? <span className="chip chip--warn">{pane.writeErrors} input write(s) lost</span> : null}
         {pane && pane.exit ? <span className="chip chip--muted">exit {pane.exit.exitCode}</span> : null}
+        {/* A takeover that is invisible is a support ticket: the human needs to know the
+            keyboard is theirs now (#4). */}
+        {descriptor?.takenOver ? <span className="chip chip--warn">you hold input</span> : null}
       </span>
 
       <span className="statusbar__group statusbar__metrics">

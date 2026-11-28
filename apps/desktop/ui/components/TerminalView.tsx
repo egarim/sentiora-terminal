@@ -17,13 +17,15 @@ interface Props {
   onFocusPane: (leafId: string) => void;
   onToggleHistory: (leafId: string) => void;
   onClosePane: (leafId: string) => void;
+  /** Displace whoever holds input for this session (#4). */
+  onTakeOver: (sessionId: string) => void;
 }
 
 /** One terminal pane: the xterm.js viewport, its recovered history and its state banners. */
 export function TerminalView(props: Props) {
   const {
     leafId, sessionId, label, promptPattern, settings, themeId,
-    active, showHistory, onStatus, onFocusPane, onToggleHistory, onClosePane,
+    active, showHistory, onStatus, onFocusPane, onToggleHistory, onClosePane, onTakeOver,
   } = props;
 
   const report = useCallback(
@@ -77,6 +79,15 @@ export function TerminalView(props: Props) {
           onClick={() => onToggleHistory(leafId)}
         >
           {showHistory ? '▾' : '▴'}
+        </button>
+        <button
+          type="button"
+          className="button button--icon"
+          aria-label="Take over this terminal"
+          title="Take over: displace whoever holds input for this session"
+          onClick={() => onTakeOver(sessionId)}
+        >
+          ⇄
         </button>
         <button
           type="button"

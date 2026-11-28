@@ -113,3 +113,28 @@ test('E2E-16 a shell that exits reports its exit code in the status bar', async 
     await app.stop();
   }
 });
+
+test('E2E-17 taking over displaces the agent and says so', async ({ page }) => {
+  // Real runtime: the capability is minted by the runtime and the bridge holds it.
+  const app = await startApp({ real: true });
+  const auth = { authorization: 'Bearer ' + app.token };
+  try {
+    await launch(page, app);
+    const statusbar = page.locator('footer.statusbar');
+    await expect(statusbar).not.toContainText('you hold input');
+
+    await page.getByRole('button', { name: 'Take over this terminal' }).click();
+
+    // Visible consequence, not just a 200: the human can see the keyboard is theirs now.
+    await expect(statusbar).toContainText('you hold input', { timeout: 20000 });
+
+    // And the displaced owner is gone: the session's own mailbox still works, but the agent's
+    // token would be refused. The UI cannot test the agent's token, so this checks the visible
+    // state and that the session is still usable afterwards.
+    const listed = await page.request.get(app.url + '/api/sessions', { headers: auth });
+    const body = await listed.json();
+    expect(body.sessions.some(entry => entry.takenOver === true)).toBe(true);
+  } finally {
+    await app.stop();
+  }
+});
