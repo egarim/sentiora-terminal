@@ -163,6 +163,11 @@ export class Recording {
   }
 
   recordResize(cols, rows) { return this.#append({ kind: 'resize', cols, rows }); }
+  // A marker in the timeline: something about who was typing changed here. It carries no
+  // keystrokes, which is why it survives includeInput: false -- a consumer that is not allowed
+  // to see what was typed is still allowed to know that the writer changed (#4 takeover).
+  recordBoundary(reason) { return this.#append({ kind: 'boundary', reason: String(reason ?? 'unknown') }); }
+
   recordExit(exit) { return this.#append({ kind: 'exit', exit: exit ?? null }); }
 
   // Also the re-anchoring event used on truncation. Exposed because a session seeds
@@ -278,6 +283,7 @@ export async function replayRecording({ events, cols, rows, Terminal, scrollback
           break;
         case 'input':
         case 'exit':
+        case 'boundary':
           // Input already produced the output that follows it, and exit has no visual
           // effect, so neither changes the screen during replay.
           break;

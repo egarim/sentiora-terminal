@@ -107,6 +107,7 @@ interval. That is the same tradeoff `terminal.wait` already makes, and the bridg
     {"seq":2,"at":4,"kind":"output","data":"…"},
     {"seq":3,"at":900,"kind":"input","data":"…"},          // only when inputRecorded
     {"seq":4,"at":1200,"kind":"resize","cols":80,"rows":24},
+    {"seq":5,"at":1300,"kind":"boundary","reason":"takeover"}, // the writer changed
     {"seq":9,"at":5400,"kind":"exit","exit":{"exitCode":3,"signal":null}}]}}
 ```
 
@@ -204,7 +205,10 @@ the wrong reason:
   reason the value is a shared constant rather than two literals that happen to agree.
 
 Each mutation was reverted, and the absence of it confirmed, before the suite was re-run. Replay also
-rejects an event kind it does not know (`REC-12`) and a snapshot carrying no screen text (`REC-18`)
+rejects an event kind it does not know (`REC-12`) and a snapshot carrying no screen text (`REC-18`).
+A `boundary` event is the one kind replay **ignores** rather than rejects: it records that the
+writer changed (a takeover), carries no keystrokes, and so survives `includeInput: false` — a
+consumer not allowed to see what was typed is still allowed to know who typed it (`TK-06`)
 rather than skipping either, because silently ignoring an event produces a plausible but wrong screen.
 
 ## Limits, stated rather than discovered later
