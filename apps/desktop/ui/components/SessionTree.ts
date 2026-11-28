@@ -47,6 +47,9 @@ export function SessionTree(props: SessionTreeProps): ReactElement {
       'data-state': entry.state ?? 'unknown',
       // aria-current rather than a class: the selected row must be announced, not only coloured.
       'aria-current': entry.sessionId === props.selectedId ? 'true' : undefined,
+      // Depth has to be *visible*, not just data: a tree that renders as a flat list is a list. The
+      // indent is the only thing that says "this child belongs to that parent" at a glance.
+      style: { paddingLeft: 8 + depth * 14 },
       onClick: props.onSelect ? () => props.onSelect?.(entry.sessionId) : undefined,
     },
     createElement('span', { key: 'label', 'data-testid': 'session-label' }, entry.label ?? entry.sessionId),

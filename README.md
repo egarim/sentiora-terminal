@@ -11,11 +11,34 @@
 ![Protocol](https://img.shields.io/badge/protocol-JSON--RPC-blue)
 ![License](https://img.shields.io/github/license/egarim/sentiora-terminal)
 
-[Vision](#vision) · [Architecture](#architecture) · [Developer experience](#developer-experience) · [Roadmap](#roadmap) · [Creatura](#the-creatura-ecosystem)
+[Tutorials](#tutorials) · [Screenshots](#see-it) · [Vision](#vision) · [Architecture](#architecture) · [Developer experience](#developer-experience) · [Roadmap](#roadmap) · [Creatura](#the-creatura-ecosystem)
+
+<br />
+
+<img src="docs/images/viewer.png" alt="The Sentiora desktop app: a session tree with a parent and child agent, the message log between them, and a live terminal beside it" width="900" />
+
+<sub>A parent session, its child agent, and the message log between them — beside a live terminal.</sub>
 
 </div>
 
 > Intelligence is not enough. To act in the world, an agent must first be able to perceive it.
+
+## See it
+
+Every screenshot below is generated from the running app by
+`npm --prefix apps/desktop run screenshots` — they are not mock-ups, and they can be regenerated.
+
+| | |
+| --- | --- |
+| ![A live terminal session with tabs, split controls and a status bar](docs/images/workspace.png) | ![Two panes split side by side](docs/images/split.png) |
+| **A real session.** One tab, one shell, and a status bar that reports state, geometry, revision and host health. | **Split panes.** `Alt+D` splits right; each pane is its own session with its own revision. |
+| ![The settings panel](docs/images/settings.png) | ![The keyboard shortcut sheet](docs/images/shortcuts.png) |
+| **Settings.** Appearance, animation, shell and accessibility — including a screen-reader mode for the terminal viewport. | **Shortcuts.** `F1` lists everything the keyboard can do. |
+
+![First run: choose a shell](docs/images/onboarding.png)
+
+**First run.** The app detects the shells on your machine; sessions live in a local backend process, so
+closing the window does not kill them.
 
 ## Vision
 
@@ -34,6 +57,32 @@ Many developer tools, installers, interactive menus and terminal user interfaces
 | Send a line of input | Type, press keys and navigate interactive controls |
 | Wait for process exit | Wait for observable changes or exit |
 | Assume output describes reality | Expose observations for independent verification |
+
+## What works today
+
+This is early-development software, but the list below is **implemented and covered by tests**, not
+planned. Each row names where it is verified.
+
+| capability | what it means | verified by |
+| --- | --- | --- |
+| Real sessions | ConPTY on Windows, forkpty on POSIX; one session per process | `WIN-01…18`, five-OS CI matrix |
+| Rendered observation | screen text, cursor position and a revision that bumps on change | `server.test.js`, `windows-native.test.js` |
+| Sequenced byte stream | resumable output with `resync` when a watcher falls behind | `STR-01…07` |
+| Recording and replay | opt-in input capture; replay rebuilds the screen | `REC-*` |
+| Revision-guarded input | a stale revision is refused, never applied blind | `WIN-12`, `ST14-*` |
+| Exclusive ownership | one owner token per session; handover rotates it atomically | `OW-01…03` |
+| Request cancellation | `$/cancelRequest` abandons an in-flight wait | `CAN-01…03` |
+| Session messaging | host-relayed mailbox with cursors, bounded queue and explicit drops | `MB-01…04` |
+| Parent/child edges | a pair capability that no sibling holds; cascade close by declaration | `PE-01…15` |
+| Session tree | `terminal.list` reports each session's parent | `PE-12…14`, `E2E-08` |
+| Four clients | JavaScript, .NET, Python (stdlib only), MCP adapter | `test:agent`, `ContractCheck` 17/17, `selfcheck.py` 12/12, `MCP-01…05` |
+| Desktop app | tabs, splits, settings, shortcuts, session viewer | 13 browser tests in `desktop-e2e` |
+| Trust boundaries | capabilities cannot reach input, the UI or a model; every claim names a test | [`docs/security/trust-boundaries.md`](docs/security/trust-boundaries.md) |
+
+Known limits, stated rather than buried: two upstream node-pty defects (a crash under external-kill
+churn and a teardown that can stall), and the desktop packaging story is blocked outside this
+repository. [`docs/release/readiness.md`](docs/release/readiness.md) tracks both, and which gates CI
+actually enforces.
 
 ## Architecture
 
@@ -380,11 +429,24 @@ npm run stress                          # 100 sequential + 10 concurrent + cance
 node test/bench/fd-exhaustion.mjs 1200  # finds the per-host session ceiling
 ```
 
+## Tutorials
+
+Three walk-throughs, each self-contained:
+
+| tutorial | you will end up with |
+| --- | --- |
+| **[1. Your first session](docs/tutorials/01-first-session.md)** | a script that runs a command in a real terminal, reads what a human would see, and types into an interactive program |
+| **[2. Agents and subagents](docs/tutorials/02-agents-and-subagents.md)** | a parent session and a child agent exchanging tasks and results over a capability-scoped channel, visible in the desktop viewer |
+| **[3. Clients and integrations](docs/tutorials/03-clients-and-integrations.md)** | the same journey in JavaScript, .NET, Python or MCP, plus how to verify your own integration |
+
 ## Documentation
 
 | Document | Contents |
 | --- | --- |
-| [Streaming and recording](docs/streaming-and-recording.md) | Issue #27: the read-only `terminal.stream` and owner-gated `terminal.recording`, why the stream is a poll rather than a push, how truncation keeps replay exact, the guarantee-to-test map, and the limits. |
+| [Streaming and recording](docs/streaming-and-recording.md) | Issue #27: the read-only `terminal.stream` and the mailbox alphabet — cursors, bounds, drops, error taxonomy |
+| [Trust boundaries](docs/security/trust-boundaries.md) | Who is trusted, what each capability grants and never grants, and what this does **not** protect |
+| [Release readiness](docs/release/readiness.md) | What is verified, what is not, and which gates CI enforces |
+| [Session messaging design](docs/streaming-and-recording.md) | Parent/child edges, cascade close, and the viewer's data model |
 | [Windows native validation](docs/validation/windows-native-validation.md) | The 20 native ConPTY scenarios, the session-teardown hang and its fix, ARM64 verification, Ctrl+C semantics, measurement pitfalls. |
 | [ConPTY provider comparison](docs/validation/conpty-provider-comparison.md) | OS ConPTY vs bundled `conpty.dll`, lifecycle states, the host-crash defect, long-running reliability, the ~500-session ceiling, CI and the macOS root cause. |
 | [Linux containers](docs/validation/linux-containers.md) | Issue #28: Linux ARM64 and the plain-Debian container run, why node-pty has no Linux prebuilds, per-platform test counts, and why a container's PID 1 decides whether killed sessions leave zombies behind. |
