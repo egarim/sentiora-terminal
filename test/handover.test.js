@@ -220,3 +220,33 @@ test('TK-05 a non-boolean takeover parameter is refused rather than coerced', op
   });
   assert.match(attempt.error.message, /Invalid takeover/);
 });
+
+test('TK-06 a takeover leaves a boundary in the recording, so a replay knows who typed', opts, async t => {
+  const runtime = startRuntime();
+  t.after(() => runtime.stop());
+  const session = await runtime.call('terminal.create', {
+    command: process.execPath, args: [FIXTURE], cols: 60, rows: 16, takeover: true, recordInput: true,
+  });
+
+  const before = await runtime.call('terminal.observe', { sessionId: session.sessionId });
+  await runtime.call('terminal.type', { sessionId: session.sessionId, owner: session.owner, revision: before.revision, text: 'agent-typed' });
+
+  const taken = await runtime.call('terminal.takeover', { sessionId: session.sessionId, capability: session.takeover });
+  const after = await runtime.call('terminal.observe', { sessionId: session.sessionId });
+  await runtime.call('terminal.type', { sessionId: session.sessionId, owner: taken.owner, revision: after.revision, text: 'human-typed' });
+
+  const recording = await runtime.call('terminal.recording', { sessionId: session.sessionId, owner: taken.owner });
+  const boundary = recording.events.filter(event => event.kind === 'boundary');
+  assert.equal(boundary.length, 1, 'exactly one displacement was recorded');
+  assert.equal(boundary[0].reason, 'takeover');
+
+  // The marker sits between the two writers, which is the whole point: a replay that ignored it
+  // would attribute one party's keystrokes to the other.
+  const index = recording.events.indexOf(boundary[0]);
+  const inputs = recording.events
+    .map((event, i) => ({ event, i }))
+    .filter(({ event }) => event.kind === 'input');
+  assert.equal(inputs.length, 2, 'both writers were recorded');
+  assert.ok(inputs[0].i < index, 'the agent typed before the boundary');
+  assert.ok(inputs[1].i > index, 'the human typed after it');
+});

@@ -326,6 +326,9 @@ export async function dispatch(method,p,deferred){
       while(s.retiredOwners.size>8)s.retiredOwners.delete(s.retiredOwners.values().next().value);
       s.takeoverCapability=null;
       s.owner=next;
+      // The recording must not attribute the human's keystrokes to the agent, or the
+      // reverse. A boundary carries no input, so it survives includeInput: false.
+      s.markBoundary('takeover');
       return {owner:next};
     }
     case 'terminal.handover':{

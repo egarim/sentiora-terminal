@@ -116,6 +116,9 @@ export class Session {
     return this.retiredOwners?.has(candidate)?Error('Ownership lost'):Error(message);
   }
 
+  /** Records that something about the writer changed, without recording what was written. */
+  markBoundary(reason){try{this.recording.recordBoundary(reason);}catch{/* a boundary is not worth a failure */}}
+
   async input({owner,revision,text}){
     await this.pending;
     if(this.closed||this.exit)throw Error('Session not running');
