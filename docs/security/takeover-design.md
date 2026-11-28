@@ -1,6 +1,8 @@
 # Preemptive takeover — design
 
-- **Status:** design, not implemented. Last slice of #4; the ownership part of #7's PR3.
+- **Status:** the `takeover` capability is **implemented** (`TK-01…05`, `AGENT-07`). The desktop
+  affordance, the "who holds input" chip and the recording boundary marker are **not** implemented.
+  Last slice of #4; the ownership part of #7's PR3.
 - **Independent review: outstanding**, as with everything security-shaped here.
 - **Companions:** [`trust-boundaries.md`](trust-boundaries.md),
   [`remote-transport-threat-model.md`](remote-transport-threat-model.md).

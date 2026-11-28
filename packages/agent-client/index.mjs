@@ -34,6 +34,10 @@ export class AgentSession {
     // Present only on a session created with `parent`: the capability for the parent/child edge,
     // which both ends use to post to each other.
     if (observation.childMailbox) this.childMailbox = observation.childMailbox;
+    // Present only on a session created with `takeover: true`. Kept non-enumerable for the same
+    // reason as the owner token: it is an authority to displace this session's owner, so it must
+    // not travel into JSON.stringify(session) or a log built from the handle.
+    if (observation.takeover) Object.defineProperty(this, 'takeover', { value: observation.takeover, enumerable: false });
     this.pid = observation.pid ?? null;
     this.cols = observation.cols;
     this.rows = observation.rows;
@@ -143,7 +147,7 @@ export class AgentClient {
     return this.info;
   }
 
-  async create({ command, args = [], cols = 120, rows = 40, cwd, env, conptyDll, recordInput, recordBytes, parent, closeChildren } = {}) {
+  async create({ command, args = [], cols = 120, rows = 40, cwd, env, conptyDll, recordInput, recordBytes, parent, closeChildren, takeover } = {}) {
     const observation = await this.request('terminal.create', {
       command, args, cols, rows, ...(cwd ? { cwd } : {}), ...(env ? { env } : {}),
       ...(conptyDll !== undefined ? { conptyDll } : {}),
@@ -151,6 +155,7 @@ export class AgentClient {
       ...(recordBytes !== undefined ? { recordBytes } : {}),
       ...(parent ? { parent } : {}),
       ...(closeChildren !== undefined ? { closeChildren } : {}),
+      ...(takeover !== undefined ? { takeover } : {}),
     });
     return new AgentSession(this, observation);
   }
@@ -270,6 +275,21 @@ export class AgentClient {
    * owner token. The handle passed in keeps a token that is now dead — that is the contract, not
    * an oversight — so the caller must switch to the returned handle for type/resize/close.
    */
+  /**
+   * Preemptive takeover (issue #4): displaces the current owner using the session's single-use
+   * takeover capability, and returns a handle holding the new owner token. The displaced holder's
+   * next write fails with `ownership-lost`, which is what lets an agent tell "displaced" from
+   * "wrong token".
+   */
+  async takeover(session) {
+    if (!session.takeover) throw new Error('this session has no takeover capability; create it with takeover: true');
+    const result = await this.request('terminal.takeover', { sessionId: session.sessionId, capability: session.takeover });
+    return new AgentSession(this, {
+      ...result,
+      sessionId: session.sessionId, pid: session.pid, cols: session.cols, rows: session.rows, mailbox: session.mailbox,
+    });
+  }
+
   async handover(session) {
     const result = await this.request('terminal.handover', { sessionId: session.sessionId, owner: session.owner });
     return new AgentSession(this, {
