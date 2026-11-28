@@ -302,15 +302,19 @@ export async function dispatch(method,p,deferred){
     case 'terminal.mailbox':return mailboxWait(mailboxFor(p),p.afterSequence,p.timeoutMs);
     // Gated, unlike the stream: a recording can contain what was typed, which is
     // precisely what may hold a secret.
-    case 'terminal.recording':if(p.owner!==s.owner)throw Error('Ownership required');return s.recordingPayload();
+    case 'terminal.recording':if(p.owner!==s.owner)throw s.ownershipError(p.owner,'Ownership required');return s.recordingPayload();
     case 'terminal.resize':return s.resize(p.owner,p.cols,p.rows);
-    case 'terminal.close':if(p.owner!==s.owner)throw Error('Ownership required');await abandon(s);return true;
+    case 'terminal.close':if(p.owner!==s.owner)throw s.ownershipError(p.owner,'Ownership required');await abandon(s);return true;
     // Cooperative handover (issue #4): the current owner gives input rights away, and the token
     // it held stops working at once. Deliberately not a preemptive takeover -- that needs an
     // authority the runtime does not have (the desktop bridge holds it), and pretending a
     // caller can seize a session by asking twice would be the wrong security model.
     case 'terminal.handover':{
-      if(p.owner!==s.owner)throw Error('Ownership required');
+      if(p.owner!==s.owner)throw s.ownershipError(p.owner,'Ownership required');
+      // Remember the token being given up, so the old holder can tell it was displaced rather
+      // than wrong. Bounded: a session that hands over hundreds of times must not grow one.
+      s.retiredOwners.add(s.owner);
+      while(s.retiredOwners.size>8)s.retiredOwners.delete(s.retiredOwners.values().next().value);
       const next=randomBytes(24).toString('hex');
       s.owner=next;
       return {owner:next};
