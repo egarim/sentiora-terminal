@@ -62,6 +62,21 @@ function startRuntime() {
   };
 }
 
+
+/** Types at the latest revision, retrying when output lands between the observe and the write.
+ *  A shell that prints anything makes that race routine; asserting on the first attempt would be
+ *  testing the scheduling of the child, not the feature. */
+async function typeAtLatest(runtime, sessionId, owner, text, attempts = 5) {
+  for (let attempt = 1; ; attempt += 1) {
+    const snapshot = await runtime.call('terminal.observe', { sessionId });
+    const typed = await runtime.request('terminal.type', { sessionId, owner, revision: snapshot.revision, text });
+    if (typed.result) return typed.result;
+    if (!/Stale observation/.test(typed.error?.message ?? '') || attempt >= attempts) {
+      throw new Error(`terminal.type failed: ${JSON.stringify(typed.error)}`);
+    }
+  }
+}
+
 test('OW-01 handover returns a new owner token and a different one', opts, async t => {
   const runtime = startRuntime();
   t.after(() => runtime.stop());
@@ -228,12 +243,10 @@ test('TK-06 a takeover leaves a boundary in the recording, so a replay knows who
     command: process.execPath, args: [FIXTURE], cols: 60, rows: 16, takeover: true, recordInput: true,
   });
 
-  const before = await runtime.call('terminal.observe', { sessionId: session.sessionId });
-  await runtime.call('terminal.type', { sessionId: session.sessionId, owner: session.owner, revision: before.revision, text: 'agent-typed' });
+  await typeAtLatest(runtime, session.sessionId, session.owner, 'agent-typed');
 
   const taken = await runtime.call('terminal.takeover', { sessionId: session.sessionId, capability: session.takeover });
-  const after = await runtime.call('terminal.observe', { sessionId: session.sessionId });
-  await runtime.call('terminal.type', { sessionId: session.sessionId, owner: taken.owner, revision: after.revision, text: 'human-typed' });
+  await typeAtLatest(runtime, session.sessionId, taken.owner, 'human-typed');
 
   const recording = await runtime.call('terminal.recording', { sessionId: session.sessionId, owner: taken.owner });
   const boundary = recording.events.filter(event => event.kind === 'boundary');
