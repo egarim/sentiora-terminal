@@ -49,7 +49,7 @@ function publicView(record, observation) {
 }
 
 class Record {
-  constructor({ sessionId, runtimeSessionId, hostId, owner, host, label, command, shell, parent = null, mailbox = null, edge = null }) {
+  constructor({ sessionId, runtimeSessionId, hostId, owner, host, label, command, shell, parent = null, mailbox = null, edge = null, takeover = null }) {
     // The id the UI uses. The runtime's own id is only unique within one host
     // process, and the bridge pools several hosts, so it cannot be handed out
     // directly: two hosts would collide. The runtime id stays internal and is used
@@ -62,6 +62,8 @@ class Record {
     this.parent = parent;       // bridge session id of the parent, or null: the viewer's tree
     this.mailbox = mailbox;     // capability for messages only; the owner token stays separate
     this.edge = edge;           // this child's edge capability; shared with its parent, from the parent's end
+    this.takeover = takeover;   // single-use authority to displace the owner; never leaves SessionBridge
+    this.takenOver = false;
     this.label = label;
     this.command = command;     // remembered locally; the runtime does not echo it
     this.shell = shell ?? null; // catalog entry, so the UI can gate Ctrl+C on its prompt
@@ -115,6 +117,7 @@ export class SessionBridge extends EventEmitter {
       // observed readiness condition. Never a guarantee: see shell-catalog.js.
       promptPattern: record.shell?.promptPattern ?? null,
       parent: record.parent,
+      takenOver: record.takenOver === true,
       state: record.state,
       revision: record.lastRevision,
       cols: record.cols,
@@ -156,7 +159,10 @@ export class SessionBridge extends EventEmitter {
     if (typeof command !== 'string' || command === '') throw new SentioraError('invalid-command', 'command must be a non-empty string');
     if (!Array.isArray(args) || args.some(a => typeof a !== 'string')) throw new SentioraError('invalid-command', 'args must be an array of strings');
     const size = clampDimensions(cols, rows);
-    const params = { command, args, cwd, cols: size.cols, rows: size.rows, conptyDll };
+    // The bridge is the supervisor (#4): it asks for the takeover capability so a human can take the
+    // keyboard from an agent without the agent's cooperation. The capability never leaves this
+    // class -- the UI calls takeover() and the bridge does the displacing.
+    const params = { command, args, cwd, cols: size.cols, rows: size.rows, conptyDll, takeover: true };
     // Forwarded only when supplied. RuntimeClient.createSession substitutes its own
     // `env` when the param is undefined, so passing an explicit undefined here would
     // be harmless -- but omitting the key keeps "the caller did not ask" and "the
@@ -182,6 +188,7 @@ export class SessionBridge extends EventEmitter {
       runtimeSessionId: created.sessionId,
       hostId: host.id,
       owner: created.owner, host, parent: parent?.sessionId ?? null, mailbox: created.mailbox ?? null, edge: created.childMailbox ?? null,
+      takeover: created.takeover ?? null,
       label: label ?? command, command: { command, args }, shell,
     });
     this.#records.set(record.sessionId, record);
@@ -648,6 +655,25 @@ export class SessionBridge extends EventEmitter {
       })),
     };
   }
+  /**
+   * Displaces the session's current owner (#4). The bridge holds the single-use takeover capability
+   * it asked for at create; the returned owner token replaces the one the record held, so every
+   * later write from the bridge uses the new authority. Never returns a capability.
+   */
+  async takeover(sessionId) {
+    const record = this.#get(sessionId);
+    if (!record.takeover) throw new SentioraError('no-takeover', 'this session has no takeover capability');
+    const result = await record.host.client.call('terminal.takeover', {
+      sessionId: record.runtimeSessionId, capability: record.takeover,
+    });
+    // Single-use: the runtime consumed it, so the record must not keep a dead token around.
+    record.takeover = null;
+    record.owner = result.owner;
+    record.takenOver = true;
+    this.emit('session-taken-over', { sessionId });
+    return this.describe(record);
+  }
+
   async close(sessionId) {
     const record = this.#records.get(sessionId);
     if (!record) return false;

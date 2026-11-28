@@ -80,6 +80,10 @@ export const api = {
     request<{ messages: Array<{ sequence: number; payload: unknown; from?: string | null }>; nextSequence: number; dropped: number }>(
       `/sessions/${encodeURIComponent(sessionId)}/messages?after=${afterSequence}&timeoutMs=${timeoutMs}`,
     ),
+  /** Preemptive takeover (#4): the bridge displaces whoever holds input, and returns the
+   *  descriptor with `takenOver` set. The webview never sees a capability. */
+  takeover: (sessionId: string) =>
+    request<{ session: SessionDescriptor }>(`/sessions/${encodeURIComponent(sessionId)}/takeover`, { method: 'POST' }).then(r => r.session),
   closeSession: (sessionId: string) =>
     request<{ closed: boolean }>(`/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }),
   observe: (sessionId: string) =>

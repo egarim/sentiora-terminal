@@ -326,6 +326,19 @@ Two traps in that test worth knowing:
   session id, not by count;
 - a `locator.filter({ has })` looks for a **descendant**; a row carrying the attribute itself is
   matched with a plain attribute selector.
+### Taking over from an agent (#4)
+
+The bridge is the **supervisor**: it asks for the single-use takeover capability on every session it
+creates and keeps it, so the webview never holds one. The pane's **⇄ Take over** button asks the
+bridge to displace whoever currently owns input; the status bar then shows *you hold input*.
+
+What the takeover does: the runtime rotates the owner token, the displaced holder's next write fails
+with **`Ownership lost`** (not the `Ownership required` a stranger gets), and the bridge continues
+with the new authority. The capability is consumed, so a second click is refused rather than chaining.
+
+The recording boundary marker is designed but not implemented — see
+[`../security/takeover-design.md`](../security/takeover-design.md).
+
 ### The log after a reload
 
 Reopening the app replays the log from the mailbox, because the viewer starts at cursor 0 on every

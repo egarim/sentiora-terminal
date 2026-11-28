@@ -692,3 +692,22 @@ test('a message cursor that is not a non-negative number is refused', opts, asyn
     await context.stop();
   }
 });
+
+
+test('the UI can take a session over, and the capability dies with the first use', opts, async () => {
+  const context = await startServer();
+  try {
+    const session = await context.backend.bridge.create({ command: 'fake', cols: 40, rows: 10 });
+    const first = await context.call('POST', '/api/sessions/' + session.sessionId + '/takeover');
+    assert.equal(first.status, 200);
+    assert.equal(first.json.session.takenOver, true, 'the descriptor reports the displacement');
+
+    const second = await context.call('POST', '/api/sessions/' + session.sessionId + '/takeover');
+    assert.ok(second.status >= 400, 'a second takeover is refused, not silently chained');
+
+    // No capability ever reaches the webview.
+    for (const body of context.bodies) assert.doesNotMatch(body, /"takeover"\s*:\s*"(?!true|false)/);
+  } finally {
+    await context.stop();
+  }
+});
