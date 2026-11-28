@@ -16,6 +16,9 @@ export class Session {
   // defines, such as a prompt appearing on screen. 'spawned' is not readiness.
   constructor(pty, terminal, options = {}) {
     this.id=randomUUID(); this.owner=randomUUID(); this.pty=pty; this.terminal=terminal;
+    // Tokens that used to own this session. Kept so a displaced owner can be told it was
+    // displaced, instead of getting the same answer a stranger gets (see takeover-design.md).
+    this.retiredOwners=new Set();
     this.state='spawned';
     this.revision=0; this.pending=Promise.resolve(); this.exit=null; this.closed=false;
     this.lastActivity=Date.now(); this.waiters=new Set();
@@ -102,10 +105,21 @@ export class Session {
     await this.pending;
     return this.observationSync();
   }
+  /**
+   * The error for a token that is not this session's owner.
+   *
+   * A displaced owner and a stranger need different answers: the first is a lifecycle event the
+   * holder can react to, the second is a caller bug. Returning one string for both (as this did)
+   * makes an agent that lost the keyboard indistinguishable from one that never had it.
+   */
+  ownershipError(candidate,message='Input ownership required'){
+    return this.retiredOwners?.has(candidate)?Error('Ownership lost'):Error(message);
+  }
+
   async input({owner,revision,text}){
     await this.pending;
     if(this.closed||this.exit)throw Error('Session not running');
-    if(owner!==this.owner)throw Error('Input ownership required');
+    if(owner!==this.owner)throw this.ownershipError(owner);
     if(revision!==this.revision)throw Error('Stale observation');
     if(typeof text!=='string'||text.length>65536)throw Error('Invalid input');
     // Recorded only after every rejection above, so a refused keystroke is not

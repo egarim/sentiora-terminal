@@ -446,6 +446,7 @@ Three walk-throughs, each self-contained:
 | [Streaming and recording](docs/streaming-and-recording.md) | Issue #27: the read-only `terminal.stream` and the mailbox alphabet — cursors, bounds, drops, error taxonomy |
 | [Trust boundaries](docs/security/trust-boundaries.md) | Who is trusted, what each capability grants and never grants, and what this does **not** protect |
 | [Authenticated remote transport](docs/security/remote-transport-threat-model.md) | Design for #4's remote slice: assets, actors, controls, capability scopes, audit, and the questions an independent review must answer — not implemented |
+| [Preemptive takeover](docs/security/takeover-design.md) | Design for the `takeover` capability: a supervisor displaces an owner without cooperation, the displaced party is told `Ownership lost`, and the recording marks the boundary — capability not implemented |
 | [Release readiness](docs/release/readiness.md) | What is verified, what is not, and which gates CI enforces |
 | [Session messaging design](docs/streaming-and-recording.md) | Parent/child edges, cascade close, and the viewer's data model |
 | [Windows native validation](docs/validation/windows-native-validation.md) | The 20 native ConPTY scenarios, the session-teardown hang and its fix, ARM64 verification, Ctrl+C semantics, measurement pitfalls. |
