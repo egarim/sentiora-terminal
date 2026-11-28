@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
 import { useTerminalSession, type PaneStatus } from '../lib/useTerminalSession';
 import { HistoryPanel } from './HistoryPanel';
 import type { Settings } from '../lib/types';
@@ -44,6 +44,12 @@ export function TerminalView(props: Props) {
     onStatus: report,
   });
 
+  // A pane that becomes active takes the keyboard. Without this a split produced a focused *pane*
+  // in state but document.activeElement stayed on <body>, so typing after a split went nowhere --
+  // the same defect as the stale leaf id, one layer up.
+  useEffect(() => {
+    if (active) focus();
+  }, [active, focus]);
   const exited = status.state === 'exited' || status.state === 'released';
   const ariaLabel = `${label}${status.state ? `, ${status.state}` : ''}${status.backendLost ? ', backend lost' : ''}`;
 
