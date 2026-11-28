@@ -771,3 +771,27 @@ test('posting from a session uses the pair edge, so the runtime can attribute di
     await backend.shutdown();
   }
 });
+
+
+test('the bridge can take a session over, exactly once', opts, async () => {
+  const backend = await createFakeBackend({});
+  try {
+    const session = await backend.bridge.create({ command: 'fake', cols: 40, rows: 10 });
+    assert.equal(session.takenOver, false, 'a fresh session has not been displaced');
+
+    const taken = await backend.bridge.takeover(session.sessionId);
+    assert.equal(taken.takenOver, true);
+
+    // The bridge rotated its owner token, so it can still type -- with the new authority.
+    const typed = await backend.bridge.type(session.sessionId, 'x');
+    assert.ok(Number.isInteger(typed.revision), 'the new owner can type');
+
+    // Single-use: the capability was consumed, and a second attempt says so rather than failing oddly.
+    await assert.rejects(
+      backend.bridge.takeover(session.sessionId),
+      error => error.kind === 'no-takeover',
+    );
+  } finally {
+    await backend.shutdown();
+  }
+});

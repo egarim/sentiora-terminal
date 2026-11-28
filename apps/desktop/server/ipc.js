@@ -452,6 +452,11 @@ export class IpcServer {
     if (action === '' && method === 'DELETE') {
       return sendJson(response, 200, { closed: await this.#bridge.close(sessionId) });
     }
+    // Preemptive takeover (#4): the bridge is the supervisor, so the UI asks it to displace the
+    // current owner. The capability never reaches the webview.
+    if (action === 'takeover' && method === 'POST') {
+      return sendJson(response, 200, { session: await this.#bridge.takeover(sessionId) });
+    }
     if (action === 'stream' && method === 'GET') {
       const subscription = this.#bridge.attach(sessionId);
       const client = openEventStream(response, { onClose: () => subscription.detach() });
