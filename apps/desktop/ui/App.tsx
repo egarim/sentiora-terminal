@@ -287,6 +287,15 @@ export function App() {
 
   // Panes are found spatially from their rendered rectangles rather than from the
   // tree, so Alt+Shift+Arrow matches what the user actually sees.
+  // Preemptive takeover (#4): the bridge holds the authority, the webview only asks.
+  const takeOver = useCallback(async (sessionId: string) => {
+    try {
+      registerDescriptor(await api.takeover(sessionId));
+    } catch (caught) {
+      setError((caught as Error).message);
+    }
+  }, [registerDescriptor]);
+
   const focusPane = useCallback((direction: FocusDirection) => {
     const panes = Array.from(document.querySelectorAll<HTMLElement>('[data-leaf-id]'))
       .map(element => ({ id: element.dataset.leafId!, rect: element.getBoundingClientRect(), element }));
@@ -488,6 +497,7 @@ export function App() {
         themeId={themeId}
         active={leafId === focusedLeafId}
         showHistory={historyOpen[leafId] === true}
+        onTakeOver={sessionId => { void takeOver(sessionId); }}
         onStatus={onStatus}
         onFocusPane={id => mutateActiveTab(entry => ({ ...entry, activeLeafId: id }))}
         onToggleHistory={id => setHistoryOpen(current => ({ ...current, [id]: !current[id] }))}

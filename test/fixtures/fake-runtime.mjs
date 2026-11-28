@@ -41,13 +41,15 @@ let nextSession = 1;
 const sessions = new Map();
 
 class FakeSession {
-  constructor({ id, owner, cols, rows, command, args, pid, parent = null, mailbox = null }) {
+  constructor({ id, owner, cols, rows, command, args, pid, parent = null, mailbox = null, takeoverCapability = null }) {
     this.id = id;
     this.owner = owner;
     this.parent = parent;
     this.mailbox = mailbox;
     this.messages = [];
     this.mailboxSequence = 0;
+    this.takeoverCapability = takeoverCapability;
+    this.retiredOwners = new Set();
     this.pid = pid;
     this.command = command;
     this.args = args;
@@ -118,7 +120,10 @@ class FakeSession {
 
   input({ owner, revision, text }) {
     if (this.closed || this.exit) throw Error('Session not running');
-    if (owner !== this.owner) throw Error('Input ownership required');
+    if (owner !== this.owner) {
+      if (this.retiredOwners.has(owner)) throw Error('Ownership lost');
+      throw Error('Input ownership required');
+    }
     if (revision !== this.revision) throw Error('Stale observation');
     if (typeof text !== 'string' || text.length > 65536) throw Error('Invalid input');
     // Injected staleness: the first STALE_FIRST writes are refused however they
@@ -199,6 +204,7 @@ async function dispatch(method, params = {}) {
     const session = new FakeSession({
       id: `fake-${n}`, owner: `owner-${n}`, pid: 40000 + n, cols, rows, command, args,
       parent, mailbox: `mailbox-${n}`,
+      takeoverCapability: params.takeover === true ? `takeover-${n}` : null,
     });
     sessions.set(session.id, session);
     // The owner token is announced on stderr only. It must never appear on stdout
@@ -227,7 +233,18 @@ async function dispatch(method, params = {}) {
       owner: session.owner,
       mailbox: session.mailbox,
       ...(parent ? { childMailbox: `edge-${n}` } : {}),
+      ...(session.takeoverCapability ? { takeover: session.takeoverCapability } : {}),
     };
+  }
+  if (method === 'terminal.takeover') {
+    const target = sessions.get(params.sessionId);
+    if (!target) throw Error('Unknown session');
+    // Single-use, like the real runtime: a second attempt is refused by the missing capability.
+    if (!target.takeoverCapability || params.capability !== target.takeoverCapability) throw Error('Takeover capability required');
+    target.retiredOwners.add(target.owner);
+    target.takeoverCapability = null;
+    target.owner = `owner-taken-${target.id}`;
+    return { owner: target.owner };
   }
   if (method === 'terminal.list') return [...sessions.values()].map(s => s.observe());
   if (method === 'terminal.post' || method === 'terminal.mailbox') {
