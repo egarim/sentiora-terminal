@@ -250,3 +250,44 @@ test('TK-06 a takeover leaves a boundary in the recording, so a replay knows who
   assert.ok(inputs[0].i < index, 'the agent typed before the boundary');
   assert.ok(inputs[1].i > index, 'the human typed after it');
 });
+
+test('AUTH-01 only the owner can grant a scoped token, and close revokes it', opts, async t => {
+  const runtime = startRuntime();
+  t.after(() => runtime.stop());
+  const session = await runtime.call('terminal.create', { command: process.execPath, args: [FIXTURE], cols: 60, rows: 16 });
+
+  // A stranger cannot mint authority.
+  const denied = await runtime.request('terminal.grant', { sessionId: session.sessionId, owner: 'not-the-owner', scopes: ['observe'] });
+  assert.match(denied.error.message, /Ownership required/);
+
+  const granted = await runtime.call('terminal.grant', { sessionId: session.sessionId, owner: session.owner, scopes: ['observe'], ttlMs: 60000 });
+  assert.equal(typeof granted.token, 'string');
+  assert.equal(granted.token.length, 64, 'a 256-bit token, hex encoded');
+  assert.deepEqual(granted.scopes, ['observe']);
+
+  // The owner can revoke it explicitly.
+  const revoked = await runtime.call('terminal.revoke', { sessionId: session.sessionId, owner: session.owner, token: granted.token });
+  assert.deepEqual(revoked, { revoked: 1 });
+
+  // And closing the session revokes whatever is left, so nothing outlives it.
+  const again = await runtime.call('terminal.grant', { sessionId: session.sessionId, owner: session.owner, scopes: ['input'], ttlMs: 60000 });
+  assert.ok(again.token);
+  await runtime.call('terminal.close', { sessionId: session.sessionId, owner: session.owner });
+
+  const afterClose = await runtime.call('terminal.grant', { sessionId: session.sessionId, owner: session.owner, scopes: ['observe'] }).catch(error => error);
+  assert.ok(afterClose instanceof Error, 'the session is gone, so nothing can be granted for it');
+});
+
+test('AUTH-01b a takeover revokes the previous owner delegations', opts, async t => {
+  const runtime = startRuntime();
+  t.after(() => runtime.stop());
+  const session = await runtime.call('terminal.create', {
+    command: process.execPath, args: [FIXTURE], cols: 60, rows: 16, takeover: true,
+  });
+  await runtime.call('terminal.grant', { sessionId: session.sessionId, owner: session.owner, scopes: ['observe'], ttlMs: 60000 });
+  const taken = await runtime.call('terminal.takeover', { sessionId: session.sessionId, capability: session.takeover });
+
+  // Nothing left to revoke: the takeover already revoked the agent's delegations.
+  const revoked = await runtime.call('terminal.revoke', { sessionId: session.sessionId, owner: taken.owner });
+  assert.deepEqual(revoked, { revoked: 0 });
+});
