@@ -31,6 +31,8 @@ Who may hold which capability, and what each one never grants: [docs/security/tr
 | `$/cancelRequest` | abandon an in-flight request by id (LSP shape) | a **notification**, so it is never answered; the request it names answers with `-32800`, and the underlying wait is not interrupted — only its result is discarded |
 | `terminal.handover` | the current owner gives input rights away; a new owner token is returned | the old token is refused everywhere at once, and this is **cooperative**: a caller that does not hold the token cannot seize the session. Both clients return a **new handle**; the handle you passed in keeps a dead token, which is the contract, not an oversight |
 | `terminal.takeover` | preemptive takeover: a supervisor displaces the owner with the single-use capability from `create {takeover: true}` | returns a **new** owner token; the displaced holder is told `ownership-lost`, and the capability is consumed |
+| `terminal.grant` | mint a **scoped, expiring** token for one session (`observe` / `input` / `mailbox` / `record` / `admin`) | owner only; unknown scopes are refused, not dropped; only a hash is stored; 15 min default, 8 h ceiling |
+| `terminal.revoke` | revoke one token, or every token for a session | owner only; close, takeover and handover revoke automatically |
 | `terminal.post` | enqueue a message for a session | uses the **mailbox capability**, never the owner token: it can message, it can never type |
 | `terminal.mailbox` | drain messages after a cursor, long-polling | the client's request timeout is the poll timeout **plus** its own, so a legitimate long poll is not reported as a dead host |
 

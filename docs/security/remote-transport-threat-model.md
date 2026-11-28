@@ -4,6 +4,11 @@
   authorized under `AGENTS.md` §5.
 - **Independent security review: outstanding.** This document is one engineer's threat model, not a
   reviewed one. Nothing here should be read as "audited".
+- **Status of the parts:** the **token model is implemented** — `src/tokens.js`, `terminal.grant`,
+  `terminal.revoke`, revocation on close/takeover/handover, and an audit line per issue/use/revoke
+  (`AUTH-01`, `AUTH-02`, `AUTH-03`, `AUTH-04`, `AUTH-06`). The **transport is not**: no socket, no
+  listener, nothing new to attack. That order is deliberate — the access-control rules can be built
+  and tested without opening a door.
 - **Read first:** [`trust-boundaries.md`](trust-boundaries.md) — this design exists because that
   document's central assumption ("the pipe is the identity") cannot survive a network.
 
