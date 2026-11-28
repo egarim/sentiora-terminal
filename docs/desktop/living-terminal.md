@@ -292,6 +292,23 @@ then open `http://localhost:5173/#token=<token>`.
 
 ---
 
+### A split used to leave the keyboard nowhere
+
+`Alt+D` looked right and was broken: the split produced two panes, but **neither was active** and
+`document.activeElement` was `<body>`, so the next keystroke went nowhere. Two separate causes, both
+real:
+
+- `splitPane` generated a leaf id with `newLeafId()` and separately called `insertSplit`, which mints
+  its own id. `activeLeafId` therefore named a pane that did not exist. The id now comes from the
+  tree: `leavesOf(root).find(leaf => leaf.sessionId === descriptor.sessionId)`.
+- nothing focused the terminal when a pane became active. `TerminalView` now focuses on the
+  `active` transition, which also means the app is ready to type in as soon as it opens.
+
+`E2E-13` asserts both halves — exactly one active pane, it is not the one that was active before the
+split, and `document.activeElement` is the xterm textarea. `E2E-14` walks focus left and back right.
+
+The lesson is worth keeping: the first version of this test asserted only "two panes exist", which
+passed while the feature was unusable. A test has to assert the thing a person would notice.
 ### Cascade close is declared at creation, not at close
 
 `terminal.create { parent, closeChildren: true }` is what registers "when this parent closes, close
