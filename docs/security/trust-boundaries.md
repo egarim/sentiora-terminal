@@ -20,7 +20,9 @@ The runtime is a **tool of its parent**, not a security boundary against it. Wha
 
 The runtime speaks newline-delimited JSON-RPC on stdin/stdout and nothing else
 (`src/server.js`, `startStdioTransport`). There is no network listener to authenticate and no IPC
-endpoint to discover, which is why this document has no "remote transport" section: the remote
+endpoint to discover. A remote transport replaces that assumption entirely, so it has its own
+threat model and design: [remote-transport-threat-model.md](remote-transport-threat-model.md)
+(design only, nothing in it is implemented yet). The remote
 transport does not exist yet, and the issue that would add one (#4) records that it needs its own
 security design rather than reusing this one.
 
