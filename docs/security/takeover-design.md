@@ -1,8 +1,9 @@
 # Preemptive takeover — design
 
-- **Status:** the `takeover` capability is **implemented** (`TK-01…05`, `AGENT-07`). The desktop
-  affordance, the "who holds input" chip and the recording boundary marker are **not** implemented.
-  Last slice of #4; the ownership part of #7's PR3.
+- **Status:** implemented end to end. `TK-01…06` and `AGENT-07` cover the protocol and the recording
+  marker; `E2E-17` covers the desktop path — the bridge holds the capability, the pane's "Take over"
+  button asks it to displace, and the status bar says **you hold input**. Last slice of #4; the
+  ownership part of #7's PR3.
 - **Independent review: outstanding**, as with everything security-shaped here.
 - **Companions:** [`trust-boundaries.md`](trust-boundaries.md),
   [`remote-transport-threat-model.md`](remote-transport-threat-model.md).
