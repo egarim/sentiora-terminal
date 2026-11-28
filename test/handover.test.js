@@ -78,10 +78,10 @@ test('OW-01 handover returns a new owner token and a different one', opts, async
   const typed = await runtime.request('terminal.type', {
     sessionId: session.sessionId, owner: session.owner, revision: stale.result.revision, text: 'x',
   });
-  assert.match(typed.error.message, /ownership required/i);
+  assert.match(typed.error.message, /Ownership lost/, 'a displaced owner is told it lost ownership, not that its token is wrong');
 
   const closed = await runtime.request('terminal.close', { sessionId: session.sessionId, owner: session.owner });
-  assert.match(closed.error.message, /Ownership required/);
+  assert.match(closed.error.message, /Ownership lost/);
 });
 
 test('OW-02 the new owner can type, resize and close', opts, async t => {
@@ -122,4 +122,24 @@ test('OW-03 only the current owner can hand a session over', opts, async t => {
   });
   assert.ok(typed.result !== undefined);
   assert.equal(await runtime.call('terminal.close', { sessionId: session.sessionId, owner: session.owner }), true);
+});
+
+test('OW-04 a displaced owner is told it lost ownership, a stranger is told it never had it', opts, async t => {
+  const runtime = startRuntime();
+  t.after(() => runtime.stop());
+  const created = await runtime.create();
+  const { owner: current } = await runtime.call('terminal.handover', { sessionId: created.sessionId, owner: created.owner });
+
+  // The old token owned this session a moment ago. That is a lifecycle event the holder can react
+  // to, so it must not look like the answer a wrong token gets.
+  const lost = await runtime.request('terminal.type', { sessionId: created.sessionId, owner: created.owner, revision: 0, text: 'x' });
+  assert.match(JSON.stringify(lost.error ?? {}), /Ownership lost/, `expected Ownership lost, got ${JSON.stringify(lost.error)}`);
+
+  // A token that never matched is a caller bug and still says so.
+  const stranger = await runtime.request('terminal.type', { sessionId: created.sessionId, owner: 'not-a-token', revision: 0, text: 'x' });
+  assert.match(JSON.stringify(stranger.error ?? {}), /Input ownership required/, `expected Input ownership required, got ${JSON.stringify(stranger.error)}`);
+
+  // And the new owner is unaffected by either refusal.
+  const closed = await runtime.call('terminal.close', { sessionId: created.sessionId, owner: current });
+  assert.equal(closed, true);
 });

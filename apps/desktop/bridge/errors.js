@@ -10,6 +10,7 @@
 // should retry transparently; `terminal` means the session can never recover.
 const KINDS = {
   'stale-observation': { match: /^Stale observation$/, retryable: true },
+  'ownership-lost': { match: /^Ownership lost$/, terminal: true },
   'ownership-required': { match: /^Input ownership required$/, terminal: true },
   'close-ownership-required': { match: /^Ownership required$/, terminal: true },
   'session-not-running': { match: /^Session not running$/, terminal: true },
