@@ -270,12 +270,14 @@ export function App() {
         label: tab.title,
       });
       registerDescriptor(descriptor);
-      const newLeafIdValue = newLeafId();
-      mutateActiveTab(entry => ({
-        ...entry,
-        root: insertSplit(entry.root, entry.activeLeafId, direction, descriptor.sessionId),
-        activeLeafId: newLeafIdValue,
-      }));
+      mutateActiveTab(entry => {
+        const root = insertSplit(entry.root, entry.activeLeafId, direction, descriptor.sessionId);
+        // `insertSplit` mints the leaf id itself. Generating one separately and assigning it here
+        // pointed activeLeafId at a pane that does not exist — which left a split with NO focused
+        // pane: no highlight, and the next keystroke went nowhere. Take the id from the tree.
+        const created = leavesOf(root).find(leaf => leaf.sessionId === descriptor.sessionId);
+        return { ...entry, root, activeLeafId: created?.leafId ?? entry.activeLeafId };
+      });
     } catch (caught) {
       setError((caught as Error).message);
     } finally {
