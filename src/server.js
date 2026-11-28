@@ -8,6 +8,7 @@ import {fileURLToPath} from 'node:url';
 import {Session,dimensions} from './session.js';
 import {sessionEnv,envValidationError} from './env.js';
 import {SESSION_SCROLLBACK} from './recording.js';
+import {TokenStore} from './tokens.js';
 const {Terminal}=xterm;
 export const sessions=new Map();
 export const SESSION_LIMIT=16;
@@ -59,6 +60,8 @@ async function abandon(session){
   sessionParent.delete(session.id);
   for(const [childId,parentId] of sessionParent)if(parentId===session.id)sessionParent.delete(childId);
   if(session.closeError)process.stderr.write(`sentiora: cleanup failed for session ${session.id}: ${String(session.closeError).replace(/[\r\n]+/g,' ')}\n`);
+  // A delegation must not outlive the session it was minted for.
+  tokens.revokeSession(session.id);
   sessions.delete(session.id);
 }
 async function abandonAll(deferred){for(const d of deferred??[])await d.rollback();}
@@ -93,6 +96,9 @@ const MAILBOX_DEPTH=256;              // queued per session; the oldest is dropp
 const MAILBOX_POSTS_PER_SECOND=100;   // one sender cannot exhaust another's memory
 const MAILBOX_MAX_WAIT_MS=30000;
 const mailboxes=new Map();
+// Scoped authorisations for callers that are not the owner (#4). Revoked by close, takeover and
+// handover, and by shutdown, so a scope cannot outlive the session it was minted for.
+const tokens=new TokenStore({audit:event=>{try{process.stderr.write('AUDIT '+JSON.stringify(event)+'\n');}catch{}}});
 // Parent/child edges (issue #35). One capability per edge, accepted at either end and
 // nowhere else -- which is what makes "no sibling-to-sibling, no broadcast" structural
 // rather than a policy someone could forget: a sibling never holds the edge's capability.
@@ -318,6 +324,18 @@ export async function dispatch(method,p,deferred){
     // Preemptive takeover (issue #4): a supervisor displaces the current owner without its
     // cooperation. The authority is a separate, single-use capability minted at create -- it cannot
     // type, only convert itself into an owner token by displacing the incumbent.
+    // Mint a narrower authority than the owner token (#4): one session, named scopes, an expiry.
+    // Only the owner may grant, so a token cannot be escalated into existence by a stranger.
+    case 'terminal.grant':{
+      if(p.owner!==s.owner)throw s.ownershipError(p.owner,'Ownership required');
+      return tokens.grant({sessionId:s.id,scopes:p.scopes,ttlMs:p.ttlMs});
+    }
+    // Revoking is the owner's act too: a token is an authority they delegated.
+    case 'terminal.revoke':{
+      if(p.owner!==s.owner)throw s.ownershipError(p.owner,'Ownership required');
+      if(typeof p.token==='string'&&p.token){tokens.revoke(p.token);return {revoked:1};}
+      return {revoked:tokens.revokeSession(s.id)};
+    }
     case 'terminal.takeover':{
       if(!s.takeoverCapability||p.capability!==s.takeoverCapability)throw Error('Takeover capability required');
       const displaced=s.owner;
@@ -329,6 +347,8 @@ export async function dispatch(method,p,deferred){
       // The recording must not attribute the human's keystrokes to the agent, or the
       // reverse. A boundary carries no input, so it survives includeInput: false.
       s.markBoundary('takeover');
+      // A new owner must not inherit the previous one's delegations.
+      tokens.revokeSession(s.id);
       return {owner:next};
     }
     case 'terminal.handover':{
