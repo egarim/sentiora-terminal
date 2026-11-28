@@ -9,6 +9,7 @@ import {Session,dimensions} from './session.js';
 import {sessionEnv,envValidationError} from './env.js';
 import {SESSION_SCROLLBACK} from './recording.js';
 import {TokenStore} from './tokens.js';
+import {startSocketServer} from './socket-transport.js';
 const {Terminal}=xterm;
 export const sessions=new Map();
 export const SESSION_LIMIT=16;
@@ -98,6 +99,7 @@ const MAILBOX_MAX_WAIT_MS=30000;
 const mailboxes=new Map();
 // Scoped authorisations for callers that are not the owner (#4). Revoked by close, takeover and
 // handover, and by shutdown, so a scope cannot outlive the session it was minted for.
+let remoteServer=null;   // the opt-in socket transport, when --socket was given
 const tokens=new TokenStore({audit:event=>{try{process.stderr.write('AUDIT '+JSON.stringify(event)+'\n');}catch{}}});
 // Parent/child edges (issue #35). One capability per edge, accepted at either end and
 // nowhere else -- which is what makes "no sibling-to-sibling, no broadcast" structural
@@ -455,6 +457,10 @@ export async function handleRequest(line,respond_=respond){
 }
 export async function shutdown(){
   closing=true;
+  // The socket listener holds the event loop open: without this, a runtime started with
+  // --socket keeps running after its parent closed stdin -- a leaked process, not a shutdown.
+  if(remoteServer){const closingRemote=remoteServer;remoteServer=null;await closingRemote.close().catch(()=>{});}
+
   const doomed=[...sessions.values()];sessions.clear();
   const pending=[...inflight];inflight.clear();
   // abandon() rather than close() so a teardown that fails is reported the same way
@@ -479,4 +485,23 @@ function isMainModule(){
   if(entry===self)return true;
   try{return realpathSync(entry)===realpathSync(self);}catch{return false;}
 }
-if(isMainModule())startStdioTransport();
+// The socket transport is opt-in and local-only (#4): --socket <path> on a Unix socket or Windows
+// named pipe. Confidentiality and peer authentication are the operator's tunnel, by design.
+function socketPathFromArgs(argv){
+  const index=argv.findIndex(arg=>arg==='--socket');
+  if(index!==-1)return argv[index+1]??'';
+  const inline=argv.find(arg=>arg.startsWith('--socket='));
+  return inline?inline.slice('--socket='.length):'';
+}
+async function startRemoteSocket(path){
+  if(!path)return;
+  const remote=remoteServer=startSocketServer({path,tokens,handleRequest,audit:event=>{try{process.stderr.write('AUDIT '+JSON.stringify(event)+'\n');}catch{}}});
+  try{
+    await remote.listen();
+    process.stderr.write(`sentiora: socket transport listening on ${path}; tokens come from terminal.grant\n`);
+  }catch(error){
+    process.stderr.write(`sentiora: socket transport failed: ${error?.message??error}\n`);
+    process.exitCode=1;
+  }
+}
+if(isMainModule()){startStdioTransport();void startRemoteSocket(socketPathFromArgs(process.argv.slice(2)));}

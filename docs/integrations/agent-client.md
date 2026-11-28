@@ -106,3 +106,38 @@ CONTRACT CHECK PASSED
 - Push transport. `terminal.stream` is a poll with a cursor; a push variant needs the
   framing decision in `docs/desktop/living-terminal.md` §9.1.
 - Approvals and human handoff: ownership is the `owner` token; leases belong to #7 PR3.
+
+## Connecting over the socket
+
+The runtime can also listen on a **local** endpoint — a Unix socket or a Windows named pipe — for
+callers that are not its parent process. It is opt-in and there is no network bind:
+
+```bash
+node src/server.js --socket /run/user/1000/sentiora.sock      # POSIX
+node src/server.js --socket \\.\pipe\sentiora                  # Windows
+```
+
+A client connects and **handshakes with a token minted by `terminal.grant`**:
+
+```jsonc
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"token":"<from terminal.grant>"}}
+// -> {"result":{"protocolVersion":1,"auth":{"sessionId":"…","scopes":["observe"],"expiresAt":…}}}
+```
+
+What the connection may then do is exactly its scopes, for exactly its session:
+
+| scope | methods |
+| --- | --- |
+| `observe` | `terminal.observe`, `terminal.wait`, `terminal.stream`, `terminal.list` (filtered to the token's session) |
+| `input` | `terminal.type`, `terminal.key`, `terminal.resize`, `terminal.close` |
+| `mailbox` | `terminal.post`, `terminal.mailbox` |
+| `record` | `terminal.recording` |
+
+Refused over the socket whatever the scopes: `terminal.create`, `terminal.grant`, `terminal.revoke`,
+`terminal.takeover`, `terminal.handover`. Those move authority, and they stay on the trusted side.
+
+Revocation reaches an open connection: `terminal.revoke`, `terminal.close`, a takeover or a handover
+makes the next request on that socket fail with `-32001` and the connection is dropped.
+
+Confidentiality and peer authentication are the operator's tunnel (SSH, WireGuard, Tailscale), not
+this runtime — see [`../security/remote-transport-threat-model.md`](../security/remote-transport-threat-model.md).
