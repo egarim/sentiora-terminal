@@ -1,14 +1,15 @@
 # Authenticated remote transport — threat model and design
 
-- **Status:** design, not implemented. Required by #4 (M4, "authenticated remote transport") and
-  authorized under `AGENTS.md` §5.
+- **Status:** implemented on a **local endpoint** (token model + socket transport); no TLS listener
+  and no network bind, by the decision below. Required by #4 (M4) and authorized under `AGENTS.md` §5.
 - **Independent security review: outstanding.** This document is one engineer's threat model, not a
   reviewed one. Nothing here should be read as "audited".
-- **Status of the parts:** the **token model is implemented** — `src/tokens.js`, `terminal.grant`,
-  `terminal.revoke`, revocation on close/takeover/handover, and an audit line per issue/use/revoke
-  (`AUTH-01`, `AUTH-02`, `AUTH-03`, `AUTH-04`, `AUTH-06`). The **transport is not**: no socket, no
-  listener, nothing new to attack. That order is deliberate — the access-control rules can be built
-  and tested without opening a door.
+- **Status of the parts:** both halves are implemented. The **token model** (`src/tokens.js`,
+  `terminal.grant` / `terminal.revoke`) and the **local-socket transport** (`src/socket-transport.js`,
+  `--socket <path>`): token handshake, per-request scope check, per-request session check, and
+  revocation that reaches an already-open connection. Remote `create`, `grant`, `revoke`,
+  `takeover` and `handover` are **refused outright**. There is no TLS listener, by the decision
+  below, and no network bind: the endpoint is a Unix socket or a Windows named pipe.
 - **Read first:** [`trust-boundaries.md`](trust-boundaries.md) — this design exists because that
   document's central assumption ("the pipe is the identity") cannot survive a network.
 
@@ -130,4 +131,5 @@ The independent review named in `AGENTS.md` §5 should answer, at minimum:
 | AUTH-04 | revocation on close and on handover takes effect immediately, for every method |
 | AUTH-05 | a remote `create` without an allowlisted shell is refused, and the refusal names the policy |
 | AUTH-06 | the audit log records issue/use/revocation and never contains a token value |
-| AUTH-07 | the runtime still answers only on its configured endpoint: no implicit network listener |
+| AUTH-07 | the runtime still answers only on its configured endpoint: no implicit network listener (`AUTH-07`) |
+| AUTH-08 | a socket without a valid token is refused and the connection closed |
