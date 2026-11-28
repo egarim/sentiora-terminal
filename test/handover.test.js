@@ -143,3 +143,80 @@ test('OW-04 a displaced owner is told it lost ownership, a stranger is told it n
   const closed = await runtime.call('terminal.close', { sessionId: created.sessionId, owner: current });
   assert.equal(closed, true);
 });
+
+test('TK-01 takeover displaces the owner, and the displaced token is told it lost', opts, async t => {
+  const runtime = startRuntime();
+  t.after(() => runtime.stop());
+  const session = await runtime.call('terminal.create', {
+    command: process.execPath, args: [FIXTURE], cols: 60, rows: 16, takeover: true,
+  });
+  assert.equal(typeof session.takeover, 'string', 'a supervisor capability was asked for');
+
+  const taken = await runtime.call('terminal.takeover', { sessionId: session.sessionId, capability: session.takeover });
+  assert.equal(typeof taken.owner, 'string');
+  assert.notEqual(taken.owner, session.owner, 'takeover rotates the owner token');
+
+  // The human — the new owner — can type.
+  const snapshot = await runtime.call('terminal.observe', { sessionId: session.sessionId });
+  const typed = await runtime.request('terminal.type', {
+    sessionId: session.sessionId, owner: taken.owner, revision: snapshot.revision, text: 'x',
+  });
+  assert.ok(typed.result, `the new owner must be able to type: ${JSON.stringify(typed.error)}`);
+
+  // The agent — the displaced owner — is told it was displaced, not that its token was wrong.
+  const displaced = await runtime.request('terminal.type', {
+    sessionId: session.sessionId, owner: session.owner, revision: snapshot.revision, text: 'y',
+  });
+  assert.match(displaced.error.message, /Ownership lost/);
+
+  await runtime.call('terminal.close', { sessionId: session.sessionId, owner: taken.owner });
+});
+
+test('TK-02 the takeover capability is single-use', opts, async t => {
+  const runtime = startRuntime();
+  t.after(() => runtime.stop());
+  const session = await runtime.call('terminal.create', {
+    command: process.execPath, args: [FIXTURE], cols: 60, rows: 16, takeover: true,
+  });
+  await runtime.call('terminal.takeover', { sessionId: session.sessionId, capability: session.takeover });
+
+  // Reusing it would let a caller fight the human for the keyboard in a loop.
+  const again = await runtime.request('terminal.takeover', { sessionId: session.sessionId, capability: session.takeover });
+  assert.match(again.error.message, /Takeover capability required/);
+});
+
+test('TK-03 a session created without takeover cannot be displaced', opts, async t => {
+  const runtime = startRuntime();
+  t.after(() => runtime.stop());
+  const session = await runtime.call('terminal.create', { command: process.execPath, args: [FIXTURE], cols: 60, rows: 16 });
+
+  assert.equal(session.takeover, undefined, 'no capability is minted unless asked for');
+  for (const capability of ['', 'guessed', session.owner, session.mailbox]) {
+    const attempt = await runtime.request('terminal.takeover', { sessionId: session.sessionId, capability });
+    assert.match(attempt.error.message, /Takeover capability required/, `"${capability}" must not take over`);
+  }
+  await runtime.call('terminal.close', { sessionId: session.sessionId, owner: session.owner });
+});
+
+test('TK-04 the takeover capability is never handed to a watcher', opts, async t => {
+  const runtime = startRuntime();
+  t.after(() => runtime.stop());
+  const session = await runtime.call('terminal.create', {
+    command: process.execPath, args: [FIXTURE], cols: 60, rows: 16, takeover: true,
+  });
+  const listed = await runtime.call('terminal.list', {});
+  const observed = await runtime.call('terminal.observe', { sessionId: session.sessionId });
+  for (const payload of [listed, observed]) {
+    assert.equal(JSON.stringify(payload).includes(session.takeover), false, 'a capability must not reach a listing');
+  }
+  await runtime.call('terminal.close', { sessionId: session.sessionId, owner: session.owner });
+});
+
+test('TK-05 a non-boolean takeover parameter is refused rather than coerced', opts, async t => {
+  const runtime = startRuntime();
+  t.after(() => runtime.stop());
+  const attempt = await runtime.request('terminal.create', {
+    command: process.execPath, args: [FIXTURE], cols: 60, rows: 16, takeover: 'yes',
+  });
+  assert.match(attempt.error.message, /Invalid takeover/);
+});

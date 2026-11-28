@@ -188,7 +188,7 @@ function mailboxWait(mailbox,afterSequence,timeoutMs){
 // anything else.
 async function createSession(p){
   if(sessions.size+inflight.size>=SESSION_LIMIT)throw Error('Session limit');
-  const {command,args=[],cwd=process.cwd(),cols=120,rows=40,conptyDll,env,recordInput,recordBytes,parent,closeChildren}=p;dimensions(cols,rows);
+  const {command,args=[],cwd=process.cwd(),cols=120,rows=40,conptyDll,env,recordInput,recordBytes,parent,closeChildren,takeover}=p;dimensions(cols,rows);
   if(typeof command!=='string'||!command||!Array.isArray(args)||args.some(a=>typeof a!=='string'))throw Error('Invalid command');
   if(conptyDll!==undefined&&typeof conptyDll!=='boolean')throw Error('Invalid conptyDll');
   // Keystrokes can carry secrets, so recording them is opt-in and the default is
@@ -227,6 +227,9 @@ async function createSession(p){
   // to the child through its env allowlist, never through an inherited owner token.
   let edge=null;
   if(closeChildren!==undefined&&typeof closeChildren!=='boolean')throw Error('Invalid closeChildren');
+  // Takeover is opt-in at creation, like closeChildren: a session with no supervisor has no way to
+  // be displaced, which is the safe default (docs/security/takeover-design.md).
+  if(takeover!==undefined&&typeof takeover!=='boolean')throw Error('Invalid takeover');
   if(closeChildren!==undefined&&parent===undefined)throw Error('closeChildren requires a parent');
   if(parent!==undefined){
     if(typeof parent!=='string'||!sessions.has(parent))throw Error('Unknown parent');
@@ -238,7 +241,10 @@ async function createSession(p){
   try{child=pty.spawn(command,args,{name:'xterm-256color',cols,rows,cwd,env:childEnv,useConptyDll:conptyDll??conptyDllDefault});}
   catch(e){terminal.dispose();throw e;}
   let s;
-  try{s=new Session(child,terminal,{recordInput:recordInput===true,recordBytes});}catch(e){try{child.kill();}catch{}try{terminal.dispose();}catch{}throw e;}
+  try{s=new Session(child,terminal,{recordInput:recordInput===true,recordBytes});
+  // Single-use authority to displace this session's owner. Only when the caller asked for it,
+  // and never returned by list/observe: it is a capability (docs/security/takeover-design.md).
+  if(takeover===true)s.takeoverCapability=randomBytes(24).toString('hex');}catch(e){try{child.kill();}catch{}try{terminal.dispose();}catch{}throw e;}
   const mailbox=newMailbox();
   const record={
     session:s,settled:false,
@@ -260,7 +266,7 @@ async function createSession(p){
   };
   inflight.add(record);
   let result;
-  const observation=(async()=>({...await s.observe(),owner:s.owner,mailbox:mailbox.capability,...(edge?{childMailbox:edge.capability,parent:edge.parent}:{})}))();
+  const observation=(async()=>({...await s.observe(),owner:s.owner,mailbox:mailbox.capability,...(edge?{childMailbox:edge.capability,parent:edge.parent}:{}),...(s.takeoverCapability?{takeover:s.takeoverCapability}:{})}))();
   // If the race below times out, the observation is still pending; swallow its
   // eventual rejection so it cannot surface as an unhandled one.
   observation.catch(()=>{});
@@ -309,6 +315,19 @@ export async function dispatch(method,p,deferred){
     // it held stops working at once. Deliberately not a preemptive takeover -- that needs an
     // authority the runtime does not have (the desktop bridge holds it), and pretending a
     // caller can seize a session by asking twice would be the wrong security model.
+    // Preemptive takeover (issue #4): a supervisor displaces the current owner without its
+    // cooperation. The authority is a separate, single-use capability minted at create -- it cannot
+    // type, only convert itself into an owner token by displacing the incumbent.
+    case 'terminal.takeover':{
+      if(!s.takeoverCapability||p.capability!==s.takeoverCapability)throw Error('Takeover capability required');
+      const displaced=s.owner;
+      const next=randomBytes(24).toString('hex');
+      s.retiredOwners.add(displaced);
+      while(s.retiredOwners.size>8)s.retiredOwners.delete(s.retiredOwners.values().next().value);
+      s.takeoverCapability=null;
+      s.owner=next;
+      return {owner:next};
+    }
     case 'terminal.handover':{
       if(p.owner!==s.owner)throw s.ownershipError(p.owner,'Ownership required');
       // Remember the token being given up, so the old holder can tell it was displaced rather
