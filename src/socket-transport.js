@@ -134,15 +134,19 @@ export function startSocketServer({ path, tokens, handleRequest, audit = () => {
       // authority, and the dispatcher is the one place that knows what each method needs. Keeping a
       // second table here is what made every non-observe scope inert -- the transport said yes and
       // the dispatcher then asked for a different credential.
-      tokens.noteUse(grant.id, grant.sessionId, method);
+      // Recorded after the request, with the outcome it actually had. Logging "ok" before dispatch
+      // meant a refused write was audited as a success (#90, finding 3).
+      let outcome = 'ok';
       await handleRequest(line, async payload => {
         // `terminal.list` would otherwise hand a scoped token every session's observation.
         if (payload?.result && method === 'terminal.list' && Array.isArray(payload.result)) {
           const only = payload.result.filter(entry => entry?.sessionId === grant.sessionId);
           return send({ ...payload, result: only });
         }
+        if (payload?.error) outcome = 'error';
         return send(payload);
       }, grant, scope);
+      tokens.noteUse(grant.id, grant.sessionId, method, outcome);
     };
   });
 
