@@ -584,3 +584,41 @@ test('AUTH-18 revoking a token aborts a wait that is already blocked', async t =
   assert.ok(elapsed < 5000, `a revoked wait must not run out its timeout (took ${elapsed}ms)`);
   await runtime.call('terminal.close', { sessionId: session.sessionId, owner: session.owner });
 });
+
+test('AUTH-19 the in-flight bound refuses a pipeline of blocked waits', async t => {
+  const endpoint = endpointPath();
+  const runtime = await startRuntime({ socket: endpoint });
+  t.after(async () => { await runtime.stop(); await cleanupEndpoint(endpoint); });
+  await waitForEndpoint(endpoint);
+  const session = await runtime.create();
+  const grant = await runtime.call('terminal.grant', {
+    sessionId: session.sessionId, owner: session.owner, scopes: ['observe'], ttlMs: 60000,
+  });
+  const revision = await settledRevision(runtime, session.sessionId);
+
+  const client = await connect(endpoint);
+  t.after(() => client.end());
+  client.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { token: grant.token } });
+  await client.next();
+
+  // 100 blocked waits: the first 64 are accepted, the rest must be refused. The review found this
+  // bound had no test at all (#103).
+  for (let i = 0; i < 100; i += 1) {
+    client.send({
+      jsonrpc: '2.0', id: 100 + i, method: 'terminal.wait',
+      params: { sessionId: session.sessionId, afterRevision: revision, timeoutMs: 5000 },
+    });
+  }
+
+  let refused = null;
+  for (let i = 0; i < 100 && refused === null; i += 1) {
+    const answer = await client.next(20000).catch(() => null);
+    if (!answer) break;
+    if (answer.error?.message === 'Too many in-flight requests') refused = answer;
+    if (answer.result) break; // a wait answered first; the bound did not hold
+  }
+
+  assert.ok(refused, 'the 65th blocked wait must be refused');
+  assert.equal(refused.error.code, -32001);
+  client.end();
+});
