@@ -396,6 +396,7 @@ export async function dispatch(method,p,deferred,auth=null){
           // caller actually learned about.
           s.markBoundary('takeover');
           tokens.revokeSession(s.id);
+          tokens.record({event:'takeover.rotate',sessionId:s.id});
         },
         rollback(){
           s.owner=previousOwner;
@@ -417,6 +418,7 @@ export async function dispatch(method,p,deferred,auth=null){
       // takeover already apply. #90 found this missing here: an observe token survived a handover
       // on the same socket and on a new connection.
       tokens.revokeSession(s.id);
+      tokens.record({event:'handover.rotate',sessionId:s.id});
       return {owner:next};
     }
     default:throw Error('Unknown method');
