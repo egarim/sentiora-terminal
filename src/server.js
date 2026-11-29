@@ -373,19 +373,36 @@ export async function dispatch(method,p,deferred,auth=null){
       if(typeof p.token==='string'&&p.token){tokens.revoke(p.token);return {revoked:1};}
       return {revoked:tokens.revokeSession(s.id)};
     }
+    // Preemptive takeover (issue #4): a supervisor displaces the current owner without its
+    // cooperation. The authority is a separate, single-use capability minted at create -- it cannot
+    // type, only convert itself into an owner token by displacing the incumbent.
+    //
+    // The rotation is a committed operation (#92, finding 2): the token is rotated immediately, but
+    // the capability is only consumed and the old authority only retired once the response has been
+    // delivered. A lost response used to strand the session -- the caller never learned the new owner
+    // and the old one no longer worked -- with no way back.
     case 'terminal.takeover':{
-      if(!s.takeoverCapability||p.capability!==s.takeoverCapability)throw Error('Takeover capability required');
-      const displaced=s.owner;
+      if(!s.takeoverCapability||p.capability!==s.takeoverCapability)throw unauthorized('Takeover capability required');
+      const previousOwner=s.owner;
+      const previousCapability=s.takeoverCapability;
       const next=randomBytes(24).toString('hex');
-      s.retiredOwners.add(displaced);
-      while(s.retiredOwners.size>8)s.retiredOwners.delete(s.retiredOwners.values().next().value);
-      s.takeoverCapability=null;
       s.owner=next;
-      // The recording must not attribute the human's keystrokes to the agent, or the
-      // reverse. A boundary carries no input, so it survives includeInput: false.
-      s.markBoundary('takeover');
-      // A new owner must not inherit the previous one's delegations.
-      tokens.revokeSession(s.id);
+      s.takeoverCapability=null;
+      s.retiredOwners.add(previousOwner);
+      while(s.retiredOwners.size>8)s.retiredOwners.delete(s.retiredOwners.values().next().value);
+      deferred.push({
+        commit(){
+          // The dispatcher, the boundary marker and the revocation only describe a takeover that the
+          // caller actually learned about.
+          s.markBoundary('takeover');
+          tokens.revokeSession(s.id);
+        },
+        rollback(){
+          s.owner=previousOwner;
+          s.takeoverCapability=previousCapability;
+          s.retiredOwners.delete(previousOwner);
+        },
+      });
       return {owner:next};
     }
     case 'terminal.handover':{
