@@ -6,16 +6,22 @@ things that are genuinely not done. Measured on `e0d2b6d` (2026-11-28), win32/ar
 
 ## What is verified
 
-| gate | command | result | enforced by |
-| --- | --- | --- | --- |
-| Node test suites | `npm test` | **299 passing, 0 failing** — unit 71, native 24, server 96, fault 10, agent 7, desktop 91 | **CI** — `test` job, 5 OS families × Node 22/24 |
-| .NET contract | `dotnet run --project clients/dotnet/Sentiora.ContractCheck -- .` | **17/17 passed** | **CI** — `contract-dotnet` job (Ubuntu + Windows); the 17/17 figure itself was first observed locally on win32/arm64, .NET 10.0.400 |
-| Python client | `python clients/python/selfcheck.py .` | **12/12 passed** | **CI** — inside `test:server`; PY-01 fails on a CI runner without Python rather than skipping |
-| JS agent client | `npm run test:agent` | **7/7 passed** | **CI** — part of `npm test` since #65 |
-| Desktop UI | `npm run test:ui`, `test:e2e` | 8 structural + **17 browser** tests | **CI** — `desktop-ui` and `desktop-e2e` jobs |
-| CI matrix | GitHub Actions | 5 OS families (incl. `windows-11-arm`), Node 22 and 24, a non-root arm64 container | CI itself |
-| Stress | `node test/bench/lifecycle-stress.mjs 1 --assert` | 172 sessions, 0 breaches, shutdown 1096 ms | **local only** — not run in CI |
-| Full-suite record | `docs/validation/runs/main-full-2026-11-28.md`, `docs/validation/runs/main-sweep-2026-11-29.md` | the suites at `adefc01`, and again at `ef14339` | local only |
+| gate | command | result | enforced by | verified by |
+| --- | --- | --- | --- | --- |
+| Node test suites | `npm test` | **299 passing, 0 failing** — unit 71, native 24, server 96, fault 10, agent 7, desktop 91 | **CI** — `test` job, 5 OS families × Node 22/24 | **builder** |
+| .NET contract | `dotnet run --project clients/dotnet/Sentiora.ContractCheck -- .` | **17/17 passed** | **CI** — `contract-dotnet` job (Ubuntu + Windows); the 17/17 figure itself was first observed locally on win32/arm64, .NET 10.0.400 | **builder** |
+| Python client | `python clients/python/selfcheck.py .` | **12/12 passed** | **CI** — inside `test:server`; PY-01 fails on a CI runner without Python rather than skipping | **builder** |
+| JS agent client | `npm run test:agent` | **7/7 passed** | **CI** — part of `npm test` since #65 | **builder** |
+| Desktop UI | `npm run test:ui`, `test:e2e` | 8 structural + **17 browser** tests | **CI** — `desktop-ui` and `desktop-e2e` jobs | **builder** |
+| CI matrix | GitHub Actions | 5 OS families (incl. `windows-11-arm`), Node 22 and 24, a non-root arm64 container | CI itself | **builder** |
+| Stress | `node test/bench/lifecycle-stress.mjs 1 --assert` | 172 sessions, 0 breaches, shutdown 1096 ms | **local only** — not run in CI | **builder** |
+| Full-suite record | `docs/validation/runs/main-full-2026-11-28.md`, `docs/validation/runs/main-sweep-2026-11-29.md` | the suites at `adefc01`, and again at `ef14339` | local only | **builder** |
+
+**verified by** is not decoration. `builder` means the author of the change ran the command;
+`independent` means someone who did not write it did, under `docs/reviews/README.md`. **Every row
+here is `builder`** — no suite in this repository has had an independent verifier. CI is a machine
+re-running the author's tests: useful, and not a verifier. See
+`docs/decisions/0003-three-roles-builder-reviewer-verifier.md`.
 
 The protocol surface is documented and tested: `protocolVersion: 1` with feature detection, 16-session
 cap, revision-guarded input, exclusive ownership and cooperative handover, streaming and recording,
