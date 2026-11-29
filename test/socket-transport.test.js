@@ -702,3 +702,45 @@ test('AUTH-23 a session bounds its blocked waiters', async t => {
   assert.ok(refused, 'a session must refuse waits beyond its cap');
   client.end();
 });
+
+test('AUTH-25 a stream poll shares the waiter cap and cannot exhaust it', async t => {
+  const endpoint = endpointPath();
+  const previous = process.env.SENTIORA_MAX_WAITERS;
+  process.env.SENTIORA_MAX_WAITERS = '4';
+  const runtime = await startRuntime({ socket: endpoint });
+  t.after(async () => {
+    if (previous === undefined) delete process.env.SENTIORA_MAX_WAITERS;
+    else process.env.SENTIORA_MAX_WAITERS = previous;
+    await runtime.stop();
+    await cleanupEndpoint(endpoint);
+  });
+  await waitForEndpoint(endpoint);
+  const session = await runtime.create();
+  const grant = await runtime.call('terminal.grant', {
+    sessionId: session.sessionId, owner: session.owner, scopes: ['observe'], ttlMs: 60000,
+  });
+
+  const client = await connect(endpoint);
+  t.after(() => client.end());
+  client.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { token: grant.token } });
+  await client.next();
+
+  // A stream at the current head blocks, like a wait. Before #125 this bypassed the cap entirely
+  // (#124 M1): cap 4, eight streams accepted, and the owner's own wait then refused.
+  client.send({ jsonrpc: '2.0', id: 2, method: 'terminal.stream', params: { sessionId: session.sessionId, afterSequence: null } });
+  const head = await client.next(20000);
+  const cursor = head.result?.nextSequence ?? head.result?.sequence ?? 0;
+
+  for (let i = 0; i < 8; i += 1) {
+    client.send({ jsonrpc: '2.0', id: 100 + i, method: 'terminal.stream', params: { sessionId: session.sessionId, afterSequence: cursor, timeoutMs: 5000 } });
+  }
+
+  let refused = false;
+  for (let i = 0; i < 8; i += 1) {
+    const answer = await client.next(20000).catch(() => null);
+    if (!answer) break;
+    if (/Too many waiters/.test(answer.error?.message ?? '')) { refused = true; break; }
+  }
+  assert.ok(refused, 'stream polls must be bounded by the same waiter cap');
+  client.end();
+});
