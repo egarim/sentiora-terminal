@@ -448,3 +448,39 @@ test('AUTH-13 two connections can use the same request id without interfering', 
   assert.ok(socketAnswer.result, `the socket's request must not be affected by the parent's cancel: ${JSON.stringify(socketAnswer.error)}`);
   await runtime.call('terminal.close', { sessionId: session.sessionId, owner: session.owner });
 });
+
+test('AUTH-14 the audit records the outcome a request had, and records a rotation', async t => {
+  const endpoint = endpointPath();
+  const runtime = await startRuntime({ socket: endpoint });
+  t.after(async () => { await runtime.stop(); await cleanupEndpoint(endpoint); });
+  await waitForEndpoint(endpoint);
+  const session = await runtime.create();
+  const grant = await runtime.call('terminal.grant', {
+    sessionId: session.sessionId, owner: session.owner, scopes: ['observe'], ttlMs: 60000,
+  });
+
+  const client = await connect(endpoint);
+  t.after(() => client.end());
+  client.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { token: grant.token } });
+  await client.next();
+
+  // An observe token asking to type is refused inside the dispatcher. Before the fix the audit said
+  // "ok" because it was written before dispatch ran (#90, finding 3).
+  client.send({ jsonrpc: '2.0', id: 2, method: 'terminal.type', params: { sessionId: session.sessionId, revision: 0, text: 'x' } });
+  const refused = await client.next();
+  assert.equal(refused.error.code, -32001);
+
+  await new Promise(resolve => setTimeout(resolve, 200));
+  const audit = runtime.stderr();
+  const useLine = audit.split('\n').find(line => line.includes('"event":"token.use"') && line.includes('terminal.type'));
+  assert.ok(useLine, `expected a token.use line for terminal.type in:\n${audit}`);
+  assert.match(useLine, /"outcome":"error"/, `a refused request must not be audited as ok: ${useLine}`);
+
+  // Rotations are audited too.
+  const capable = await runtime.call('terminal.create', {
+    command: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'], cols: 60, rows: 16, takeover: true,
+  });
+  await runtime.call('terminal.takeover', { sessionId: capable.sessionId, capability: capable.takeover });
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.match(runtime.stderr(), /takeover\.rotate/, 'a takeover must leave an audit line');
+});
