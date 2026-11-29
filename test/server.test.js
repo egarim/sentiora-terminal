@@ -561,3 +561,30 @@ test('TK-07 a takeover whose response is lost leaves the session with its previo
   assert.match(JSON.stringify(displaced.error ?? {}), /Ownership lost/);
   await api.close(sessionId, retried.result.owner);
 });
+
+test('TK-08 a handover whose response is lost leaves the session with its owner', opts, async t => {
+  const api = await registry(t);
+  const created = await api.create(spawnFixture());
+  const first = created.result;
+  const sessionId = first.sessionId;
+
+  // The rotation happens, and the response carrying the new owner token is never delivered (#103).
+  const undelivered = await api.request(2, 'terminal.handover', { sessionId, owner: first.owner }, { deliver: false });
+  assert.ok(undelivered.sent[0]?.result?.owner, 'the response was built, so nobody holds the token it carried');
+
+  const observed = (await api.request(3, 'terminal.observe', { sessionId })).sent[0];
+  assert.ok(observed.result, `the session must survive an undelivered handover: ${JSON.stringify(observed.error)}`);
+  const typed = (await api.request(4, 'terminal.type', {
+    sessionId, owner: first.owner, revision: observed.result.revision, text: 'x',
+  })).sent[0];
+  assert.ok(typed.result, `the previous owner must still be able to type: ${JSON.stringify(typed.error)}`);
+
+  const retried = (await api.request(5, 'terminal.handover', { sessionId, owner: first.owner })).sent[0];
+  assert.ok(retried.result?.owner, `the handover must still be possible: ${JSON.stringify(retried.error)}`);
+
+  const displaced = (await api.request(6, 'terminal.type', {
+    sessionId, owner: first.owner, revision: typed.result.revision, text: 'y',
+  })).sent[0];
+  assert.match(JSON.stringify(displaced.error ?? {}), /Ownership lost/);
+  await api.close(sessionId, retried.result.owner);
+});

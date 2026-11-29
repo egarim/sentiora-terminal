@@ -429,17 +429,24 @@ export async function dispatch(method,p,deferred,auth=null){
     }
     case 'terminal.handover':{
       if(p.owner!==s.owner)throw s.ownershipError(p.owner,'Ownership required');
-      // Remember the token being given up, so the old holder can tell it was displaced rather
-      // than wrong. Bounded: a session that hands over hundreds of times must not grow one.
-      s.retiredOwners.add(s.owner);
-      while(s.retiredOwners.size>8)s.retiredOwners.delete(s.retiredOwners.values().next().value);
+      // The same committed rotation as takeover (#103, the unfixed half of #90 F4): a lost response
+      // used to leave the old owner unable to type or close, with no capability and no way back.
+      const previousOwner=s.owner;
       const next=randomBytes(24).toString('hex');
       s.owner=next;
-      // A new owner must not inherit the previous one's delegations -- the same rule close and
-      // takeover already apply. #90 found this missing here: an observe token survived a handover
-      // on the same socket and on a new connection.
-      tokens.revokeSession(s.id);
-      tokens.record({event:'handover.rotate',sessionId:s.id});
+      s.retiredOwners.add(previousOwner);
+      while(s.retiredOwners.size>8)s.retiredOwners.delete(s.retiredOwners.values().next().value);
+      deferred.push({
+        commit(){
+          s.markBoundary('handover');
+          tokens.revokeSession(s.id);
+          tokens.record({event:'handover.rotate',sessionId:s.id});
+        },
+        rollback(){
+          s.owner=previousOwner;
+          s.retiredOwners.delete(previousOwner);
+        },
+      });
       return {owner:next};
     }
     default:throw Error('Unknown method');
