@@ -72,6 +72,23 @@ function handle(message) {
   }
 }
 
+// A host whose runtime died abruptly (a crash, a killed test harness) would otherwise linger with its
+// ConPTY children: on Windows a child does not die with its parent. Poll the parent pid and exit when
+// it is gone — the orphan guard (#21).
+const parentPid = Number(process.env.SENTIORA_HOST_PARENT_PID ?? 0);
+if (parentPid > 0) {
+  setInterval(() => {
+    try {
+      process.kill(parentPid, 0);
+    } catch {
+      for (const child of children.values()) {
+        try { child.kill(); } catch { /* already gone */ }
+      }
+      process.exit(0);
+    }
+  }, 1000).unref?.();
+}
+
 process.stdin.on('data', chunk => {
   let messages;
   try {
