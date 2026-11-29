@@ -55,7 +55,21 @@ if (!claim.test(doc)) {
 const existingSkipped = Number(doc.match(claim)[2]);
 const skippedForDoc = skippedTotal > 0 ? skippedTotal : existingSkipped;
 const wanted = `**${total} passing, 0 failing locally (${total - skippedForDoc} + ${skippedForDoc} skipped on Windows CI`;
-const next = doc.replace(claim, wanted);
+let next = doc.replace(claim, wanted);
+
+// The same line carries a per-suite breakdown, which drifts for the same reason. The order is
+// `npm test`'s order, and a mismatch means the suites were reordered -- refuse rather than mislabel.
+const breakdown = /— unit \d+, native \d+, server \d+, fault \d+, agent \d+, desktop \d+/;
+const names = ['unit', 'native', 'server', 'fault', 'agent', 'desktop'];
+if (sums.length !== names.length) {
+  console.error(`readiness-count: expected ${names.length} suites, the run printed ${sums.length}; update the script and the document together.`);
+  process.exit(1);
+}
+if (!breakdown.test(next)) {
+  console.error('readiness-count: the per-suite breakdown is not in the shape this script rewrites.');
+  process.exit(1);
+}
+next = next.replace(breakdown, `— ${names.map((name, i) => `${name} ${sums[i]}`).join(', ')}`);
 const current = doc.match(claim)[0];
 
 if (check) {
