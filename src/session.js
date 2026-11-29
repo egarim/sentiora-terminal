@@ -195,10 +195,13 @@ export class Session {
     }
     let selected=this.recording.eventsAfter(cursor,{includeInput:false});
     // Waiting reuses the same waiter set as wait(), so a stream poll is woken by the
-    // next change instead of spinning, and the bound is capped identically.
+    // next change instead of spinning. It is capped by the SAME guard -- the comment here used to
+    // claim "capped identically" while no guard existed, which made the cap bypassable via
+    // terminal.stream (#124, M1: cap 4, eight streams accepted, and the owner's own wait refused).
     if(!selected.events.length&&!this.exit&&!this.closed){
       await new Promise(resolve=>{
         const wake=()=>{clearTimeout(timer);this.waiters.delete(wake);resolve();};
+        if(this.waiters.size>=MAX_WAITERS)throw Error('Too many waiters');
         const timer=setTimeout(wake,Math.min(timeout,30000));this.waiters.add(wake);
       });
       await this.pending;
