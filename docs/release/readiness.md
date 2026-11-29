@@ -8,7 +8,7 @@ things that are genuinely not done. Measured on `e0d2b6d` (2026-11-28), win32/ar
 
 | gate | command | result | enforced by | verified by |
 | --- | --- | --- | --- | --- |
-| Node test suites | `npm test` | **329 passing, 0 failing locally (327 + 2 skipped on Windows CI, where `SENTIORA_FAULT_FILL=0`)** — unit 73, native 24, server 124, fault 10, agent 7, desktop 91 | **CI** — `test` job, 5 OS families × Node 22/24 | **builder + independent** (#89) |
+| Node test suites | `npm test` | **330 passing, 0 failing locally (328 + 2 skipped on Windows CI, where `SENTIORA_FAULT_FILL=0`)** — unit 73, native 24, server 125, fault 10, agent 7, desktop 91 | **CI** — `test` job, 5 OS families × Node 22/24 | **builder + independent** (#89) |
 | .NET contract | `dotnet run --project clients/dotnet/Sentiora.ContractCheck -- .` | **17/17 passed** | **CI** — `contract-dotnet` job (Ubuntu + Windows); the 17/17 figure itself was first observed locally on win32/arm64, .NET 10.0.400 | **builder + independent** (#89) |
 | Python client | `python clients/python/selfcheck.py .` | **12/12 passed**; the gate now asserts exactly 12, not `>= 9` (#89) | **CI** — inside `test:server`; PY-01 fails on a CI runner without Python rather than skipping | **builder + independent** (#89) |
 | JS agent client | `npm run test:agent` | **7/7 passed** | **CI** — part of `npm test` since #65 | **builder + independent** (#89) |
