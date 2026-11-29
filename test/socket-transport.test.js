@@ -770,7 +770,8 @@ test('AUTH-26 an oversized line closes the connection as a barrier, not a sugges
   socket.writes = [];
   socket.setEncoding = () => {};
   socket.write = frame => { socket.writes.push(String(frame)); return true; };
-  socket.end = callback => { if (callback) callback(); };
+  socket.ended = false;
+  socket.end = callback => { socket.ended = true; if (callback) callback(); };
   socket.destroy = () => { socket.destroyed = true; socket.emit('close'); };
   socket.pause = () => {};
   socket.resume = () => {};
@@ -789,6 +790,7 @@ test('AUTH-26 an oversized line closes the connection as a barrier, not a sugges
   socket.emit('data', 'x'.repeat(1024 * 1024 + 16));
   assert.ok(socket.writes.some(frame => /Request line too long/.test(frame)), 'the refusal must be written');
   assert.ok(audits.some(event => event.reason === 'line too long'), 'the refusal must be audited');
+  assert.equal(socket.ended, true, 'the refusal must be flushed with end() before the close');
   assert.equal(socket.destroyed, true, 'the connection must be closed');
 
   // #124 M2: on an authenticated connection a later line WOULD reach the dispatcher without the barrier.
@@ -937,4 +939,45 @@ test('AUTH-29 the refusal frame reaches the client before the close', async t =>
   const delivered = received.join('');
   assert.match(delivered, /Request line too long/,
     `the client must be told why it was closed; received ${delivered.length} bytes: ${JSON.stringify(delivered.slice(0, 120))}`);
+});
+
+test('AUTH-28c the budget counts wire bytes, not UTF-16 units', async t => {
+  // Buffer.byteLength vs frame.length is invisible to every ASCII test in this file: 400 emoji are 845
+  // UTF-16 units and 1645 UTF-8 bytes, so only a non-ASCII payload can tell them apart (#92).
+  const { startSocketServer } = await import('../src/socket-transport.js');
+  const { EventEmitter } = await import('node:events');
+  const previous = process.env.SENTIORA_MAX_BUFFERED_BYTES;
+  process.env.SENTIORA_MAX_BUFFERED_BYTES = '1000';
+  t.after(() => {
+    if (previous === undefined) delete process.env.SENTIORA_MAX_BUFFERED_BYTES;
+    else process.env.SENTIORA_MAX_BUFFERED_BYTES = previous;
+  });
+  const audits = [];
+  const remote = startSocketServer({
+    path: join(tmpdir(), `sentiora-fake-${Date.now()}-e.sock`),
+    tokens: { verify: () => ({ id: 't1', sessionId: 's1', scopes: ['observe'], expiresAt: Date.now() + 60000 }), noteUse: () => {} },
+    handleRequest: async (line, respond) => { await respond({ jsonrpc: '2.0', id: 1, result: { pad: '\u{1F600}'.repeat(400) } }); },
+    audit: event => audits.push(event),
+  });
+  t.after(() => remote.close().catch(() => {}));
+  const socket = new EventEmitter();
+  socket.destroyed = false;
+  socket.setEncoding = () => {};
+  socket.write = () => false;
+  socket.end = callback => { if (callback) callback(); };
+  socket.destroy = () => { socket.destroyed = true; socket.emit('close'); };
+  socket.pause = () => {};
+  socket.resume = () => {};
+  remote.handleConnection(socket);
+  socket.emit('data', JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize', params: { token: 'x' } }) + '\n');
+  await new Promise(resolve => setTimeout(resolve, 10));
+  // Drain after the handshake so only the emoji frame counts: 845 units vs 1645 wire bytes.
+  socket.emit('drain');
+  socket.emit('data', JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'terminal.observe', params: { sessionId: 's1' } }) + '\n');
+  await new Promise(resolve => setTimeout(resolve, 50));
+
+  const audited = audits.find(event => event.reason === 'not reading');
+  assert.ok(audited, `a 1645-byte frame must exceed a 1000-byte budget, saw ${JSON.stringify(audits)}`);
+  assert.ok(audited.bytes > 1000, 'the audit must report wire bytes');
+  assert.equal(socket.destroyed, true);
 });
