@@ -1,4 +1,6 @@
-import * as pty from 'node-pty';
+// The only import of the PTY backend in the runtime: the seam is src/pty-backend.js
+// (docs/decisions/0006 item 1, and the process boundary 0009 proposes).
+import * as pty from './pty-backend.js';
 import xterm from '@xterm/headless';
 import {createInterface} from 'node:readline';
 import {randomBytes} from 'node:crypto';
