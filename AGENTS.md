@@ -44,13 +44,22 @@ approvals that had already been given, and the merge policy had to be negotiated
    shutdown hangs, resource consumption, session cleanup, concurrent workloads and endurance. If the
    beta does not fix the native crash, alternative backends and process isolation are authorized
    investigations. No further authorization is required for these experiments.
-   See `docs/decisions/0004-node-pty-1-2-experiment.md`.
+   **Decided: do not adopt 1.2-beta.18** -- the experiment failed on teardown and hung. `main` stays
+   on 1.1.0 + patches, #21 stays open, and a replaceable PTY backend seam (no public protocol, SDK or
+   desktop change) is authorized. See `docs/decisions/0006-node-pty-1-2-rejected.md`.
 
 9. **The builder may commission separate agents as Independent Reviewer and Independent Verifier.**
    The reviewer need not be human; it must be a separate context that is not the author. Issue #87 is
    assigned to the Independent Reviewer. **A review gate blocks certification and closure; it does
    not block development, experiments or evidence preparation.** See
    `docs/decisions/0005-commissioned-review-roles.md`.
+10. **Mutation testing is required for security-critical regression tests** -- security boundaries,
+    ownership and authority, concurrency, resource limits, and critical lifecycle guarantees. A test
+    must demonstrate it detects the absence of the behaviour it protects: original, mutation,
+    expected failure, actual failure, restored, verified. A mutation is never merged. Reviewers repeat
+    at least one mutation rather than trusting the builder's table.
+    See `docs/decisions/0007-mutation-testing-requirement.md`.
+
 ## Roles and what the builder may not do
 
 Work in this repository is described by three roles — **Builder**, **Reviewer**, **Verifier** —
@@ -93,6 +102,8 @@ established quality requirements.
 | merging over known intermittent failures | `docs/decisions/0001-merge-policy-over-intermittent-failures.md` |
 | node-pty version policy and the upgrade checklist | `docs/decisions/0002-node-pty-version-policy.md`, measurements on #21 |
 | builder / reviewer / verifier, and who may certify what | `docs/decisions/0003-three-roles-builder-reviewer-verifier.md`, `docs/reviews/README.md` |
+| node-pty 1.2-beta: rejected, and the backend seam that follows | `docs/decisions/0006-node-pty-1-2-rejected.md`, `docs/validation/node-pty-1.2-experiment.md` |
+| mutation testing as a permanent requirement | `docs/decisions/0007-mutation-testing-requirement.md` |
 | node-pty 1.2-beta experiment and its measurements | `docs/decisions/0004-node-pty-1-2-experiment.md` |
 | commissioned review roles, and gate vs. blocker | `docs/decisions/0005-commissioned-review-roles.md` |
 | what "stable" means, and which gates CI enforces | `docs/release/readiness.md` |
