@@ -90,7 +90,9 @@ export function startSocketServer({ path, tokens, handleRequest, audit = () => {
         send({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Request line too long' } });
         audit({ event: 'socket.rejected', reason: 'line too long', bytes: buffer.length });
         buffer = '';
-        socket.destroy();
+        // Flush the refusal before closing. `destroy()` discards queued writes, so on macOS the
+        // client saw only "connection closed" and never learned why (#92, macos-latest).
+        socket.end(() => socket.destroy());
         return;
       }
       let index;
