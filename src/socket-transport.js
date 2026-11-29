@@ -18,7 +18,9 @@ import { existsSync, unlinkSync } from 'node:fs';
 const MAX_LINE_BYTES = 1 << 20;      // 1 MiB: a JSON-RPC request line, not a file upload
 const MAX_CONNECTIONS = 64;          // one host, one operator, a handful of clients
 const MAX_INFLIGHT = 64;             // per connection; a pipeline deeper than this is a loop
-const HANDSHAKE_TIMEOUT_MS = 10_000; // an unauthenticated connection may not hold a slot forever
+// Overridable so a test can exercise it in milliseconds rather than ten seconds.
+const HANDSHAKE_TIMEOUT_MS = Number(process.env.SENTIORA_HANDSHAKE_TIMEOUT_MS ?? 10_000); // an
+// unauthenticated connection may not hold a slot forever
 const unauthorized = message => Object.assign(new Error(message), { code: -32001 });
 
 /**
@@ -87,7 +89,8 @@ export function startSocketServer({ path, tokens, handleRequest, audit = () => {
       if (buffer.length > MAX_LINE_BYTES) {
         send({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Request line too long' } });
         audit({ event: 'socket.rejected', reason: 'line too long', bytes: buffer.length });
-        socket.end();
+        buffer = '';
+        socket.destroy();
         return;
       }
       let index;
@@ -106,6 +109,7 @@ export function startSocketServer({ path, tokens, handleRequest, audit = () => {
       let request;
       try { request = JSON.parse(line); } catch {
         send({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Invalid request' } });
+        audit({ event: 'socket.rejected', reason: 'invalid json' });
         return;
       }
 
@@ -144,6 +148,7 @@ export function startSocketServer({ path, tokens, handleRequest, audit = () => {
       if (inflight > MAX_INFLIGHT) {
         // A pipeline this deep is a loop or an attack, not a client waiting for answers.
         send({ jsonrpc: '2.0', id: request?.id ?? null, error: { code: -32001, message: 'Too many in-flight requests' } });
+        audit({ event: 'socket.rejected', reason: 'in-flight limit' });
         return;
       }
       // Re-verified per request, not just at the handshake: a token revoked while a connection is
