@@ -1117,3 +1117,46 @@ test('AUTH-32 an unknown token is audited', async t => {
   assert.ok(socket.writes.some(frame => /Invalid token|-32001/.test(frame)), 'the client must be told the token is bad');
   assert.ok(audits.some(event => event.reason === 'unknown token'), `the refusal must be audited, saw ${JSON.stringify(audits)}`);
 });
+
+test('AUTH-33 a token revoked mid-connection is audited', async t => {
+  // The last audit line with no test (#92). Its trigger is the per-request re-verification: the same
+  // token verifies at the handshake and does not afterwards, so the audit fires on a request.
+  const { startSocketServer } = await import('../src/socket-transport.js');
+  const { EventEmitter } = await import('node:events');
+  const audits = [];
+  const grant = { id: 't1', sessionId: 's1', scopes: ['observe'], expiresAt: Date.now() + 60000 };
+  let calls = 0;
+  const remote = startSocketServer({
+    path: join(tmpdir(), `sentiora-fake-${Date.now()}-i.sock`),
+    tokens: {
+      // First call is the handshake; everything after behaves as if it had been revoked.
+      verify: () => { calls += 1; return calls === 1 ? grant : null; },
+      noteUse: () => {},
+    },
+    handleRequest: async () => {},
+    audit: event => audits.push(event),
+  });
+  t.after(() => remote.close().catch(() => {}));
+
+  const socket = new EventEmitter();
+  socket.destroyed = false;
+  socket.writes = [];
+  socket.setEncoding = () => {};
+  socket.write = frame => { socket.writes.push(String(frame)); return true; };
+  socket.end = (payload, callback) => {
+    if (typeof payload === 'string') socket.writes.push(payload);
+    if (typeof callback === 'function') callback();
+  };
+  socket.destroy = () => { socket.destroyed = true; socket.emit('close'); };
+  socket.pause = () => {};
+  socket.resume = () => {};
+
+  remote.handleConnection(socket);
+  socket.emit('data', JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize', params: { token: 'x' } }) + '\n');
+  await new Promise(resolve => setTimeout(resolve, 10));
+  socket.emit('data', JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'terminal.observe', params: { sessionId: 's1' } }) + '\n');
+  await new Promise(resolve => setTimeout(resolve, 50));
+
+  assert.ok(socket.writes.some(frame => /Unauthorized/.test(frame)), 'the revoked request must be refused');
+  assert.ok(audits.some(event => event.event === 'socket.revoked'), `the revocation must be recorded, saw ${JSON.stringify(audits)}`);
+});
