@@ -413,7 +413,16 @@ test('TK-09 both owners typing at the instant of a handover leave exactly one wr
   const count = needle => (screen.match(new RegExp(needle, 'g')) ?? []).length;
 
   // RAW:414141 is the racing write, RAW:424242 the refused one, RAW:434343 the new owner's.
-  assert.ok(count('414141') <= 1, `the racing write must not be recorded twice: ${count('414141')}`);
+  // The assertion that makes this a criterion rather than a suggestion: the racing write's response
+  // and the bytes the child received must agree. `<= 1` permitted a lost key (accepted, zero bytes) and
+  // a second writer (refused, one byte) -- both demonstrated by the reviewer, #4 F1.
+  if (typed.result) {
+    assert.equal(count('414141'), 1, 'an accepted racing write must reach the child exactly once');
+  } else {
+    assert.match(JSON.stringify(typed.error ?? {}), /Ownership lost/,
+      'the racing write must be refused as a displaced owner');
+    assert.equal(count('414141'), 0, 'a refused racing write must never reach the child');
+  }
   assert.equal(count('424242'), 0, 'a refused write must never reach the child');
   assert.equal(count('434343'), 1, `the new owner's key must reach the child exactly once: ${count('434343')}`);
   assert.ok(typed.result || typed.error, 'the pipelined write must resolve one way or the other');
