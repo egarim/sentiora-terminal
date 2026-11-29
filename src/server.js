@@ -391,7 +391,14 @@ export async function dispatch(method,p,deferred,auth=null){
     // Revoking is the owner's act too: a token is an authority they delegated.
     case 'terminal.revoke':{
       if(p.owner!==s.owner)throw s.ownershipError(p.owner,'Ownership required');
-      if(typeof p.token==='string'&&p.token){tokens.revoke(p.token);return {revoked:1};}
+      if(typeof p.token==='string'&&p.token){
+        // Only a token this session minted may be revoked here (#103). Without this, the owner of
+        // one session could revoke another session's token if it knew it -- cross-session authority
+        // through a method that is supposed to be scoped to one session.
+        const target=tokens.verify(p.token);
+        if(!target||target.sessionId!==s.id)throw unauthorized('Token is scoped to a different session');
+        tokens.revoke(p.token);return {revoked:1};
+      }
       return {revoked:tokens.revokeSession(s.id)};
     }
     // Preemptive takeover (issue #4): a supervisor displaces the current owner without its
