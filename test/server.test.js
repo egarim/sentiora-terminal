@@ -550,6 +550,8 @@ test('TK-07 a takeover whose response is lost leaves the session with its previo
     sessionId, owner: first.owner, revision: observed.result.revision, text: 'x',
   })).sent[0];
   assert.ok(typed.result, `the previous owner must still be able to type: ${JSON.stringify(typed.error)}`);
+  // An undelivered takeover must not be audited as a rotation (#103).
+  assert.doesNotMatch(api.stderr, /takeover\.rotate/, 'an undelivered takeover must not be audited as a rotation');
 
   const retried = (await api.request(5, 'terminal.takeover', { sessionId, capability: first.takeover })).sent[0];
   assert.ok(retried.result?.owner, `the capability must still be usable: ${JSON.stringify(retried.error)}`);
@@ -559,6 +561,8 @@ test('TK-07 a takeover whose response is lost leaves the session with its previo
     sessionId, owner: first.owner, revision: typed.result.revision, text: 'y',
   })).sent[0];
   assert.match(JSON.stringify(displaced.error ?? {}), /Ownership lost/);
+  // And the delivered one is audited exactly once.
+  assert.equal((api.stderr.match(/takeover\.rotate/g) ?? []).length, 1, 'exactly one rotation audit for one delivered takeover');
   await api.close(sessionId, retried.result.owner);
 });
 
