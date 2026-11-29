@@ -484,3 +484,41 @@ test('AUTH-14 the audit records the outcome a request had, and records a rotatio
   await new Promise(resolve => setTimeout(resolve, 200));
   assert.match(runtime.stderr(), /takeover\.rotate/, 'a takeover must leave an audit line');
 });
+
+test('AUTH-15 a line with no newline is bounded, and the connection closes', async t => {
+  const endpoint = endpointPath();
+  const runtime = await startRuntime({ socket: endpoint });
+  t.after(async () => { await runtime.stop(); await cleanupEndpoint(endpoint); });
+  await waitForEndpoint(endpoint);
+
+  const client = await connect(endpoint);
+  t.after(() => client.end());
+  // 1 MiB is the ceiling; send more than that without ever completing the line.
+  client.send('x'.repeat(2 * 1024 * 1024));
+  const answer = await client.next(30000);
+  assert.equal(answer.error.code, -32000);
+  assert.match(answer.error.message, /Request line too long/);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(client.closed, true, 'an oversized line must not keep the connection open');
+});
+
+test('AUTH-16 the connection count is bounded', async t => {
+  const endpoint = endpointPath();
+  const runtime = await startRuntime({ socket: endpoint });
+  const opened = [];
+  t.after(async () => {
+    for (const client of opened) client.end();
+    await runtime.stop();
+    await cleanupEndpoint(endpoint);
+  });
+  await waitForEndpoint(endpoint);
+
+  // Hold the maximum open, then ask for one more. The refusal happens before the handshake, so
+  // every one of these is unauthenticated.
+  for (let i = 0; i < 64; i += 1) opened.push(await connect(endpoint));
+  const refused = await connect(endpoint);
+  const answer = await refused.next(20000);
+  assert.equal(answer.error.code, -32001);
+  assert.match(answer.error.message, /Too many connections/);
+  refused.end();
+});
