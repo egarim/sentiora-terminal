@@ -65,6 +65,9 @@ export class TokenStore {
     return { ...entry, scopes: [...entry.scopes] };
   }
 
+  /** Records an event that is not a token operation -- a rotation, for instance (#90, finding 3). */
+  record(event) { this.#audit(event); }
+
   /** Records that a verified token was used for something. Called by the transport, not by verify. */
   noteUse(tokenId, sessionId, method, outcome = 'ok') {
     this.#audit({ event: 'token.use', tokenId, sessionId, method, outcome });
