@@ -498,8 +498,13 @@ test('AUTH-15 a line with no newline is bounded, and the connection closes', asy
   const answer = await client.next(30000);
   assert.equal(answer.error.code, -32000);
   assert.match(answer.error.message, /Request line too long/);
-  await new Promise(resolve => setTimeout(resolve, 300));
-  assert.equal(client.closed, true, 'an oversized line must not keep the connection open');
+  // The close is asynchronous: a fixed sleep raced it on macos-latest (#92). Poll, and say why.
+  let closed = false;
+  for (let attempt = 0; attempt < 50 && !closed; attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    closed = client.closed;
+  }
+  assert.equal(closed, true, 'an oversized line must not keep the connection open');
 });
 
 test('AUTH-16 the connection count is bounded', async t => {
