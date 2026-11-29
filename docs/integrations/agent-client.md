@@ -141,12 +141,6 @@ authority: the method is checked against the scope table, the session against th
 token stands in for the owner for the methods its scope covers. A token that lacks the scope is
 refused with `-32001`, whatever else it presents.
 
-**Known limitation, found by independent review (#90):** only the `observe` scope is enforced end to
-end so far. An `input`, `record` or `mailbox` token is issued and scope-checked, but the dispatcher
-still asks for the owner or mailbox capability, so those scopes cannot yet act. Granting them is not a
-grant of authority today; the wiring is tracked in issue #92. Do not rely on a non-observe scope until
-that issue closes.
-
 Revocation reaches an open connection: `terminal.revoke`, `terminal.close`, a takeover or a handover
 makes the next request on that socket fail with `-32001` and the connection is dropped.
 

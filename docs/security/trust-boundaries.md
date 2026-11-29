@@ -11,7 +11,7 @@ quietly widening the boundary.
 | **The parent process** (whatever spawned the runtime) | **trusted** | It owns the pipe. A parent that wants to spawn shells can do so directly; nothing here defends against it. |
 | **The model / agent** behind an MCP client | **not trusted with capabilities** | It decides what to run, but must not hold the token that lets it type into a session it was only handed to watch. |
 | **The programs run in a session** | **not trusted** | They may print secrets, escape sequences, or try to confuse the parser. |
-| **Other local processes** | **cannot reach it** | The only transport is stdio; there is no listening socket, pipe server, or HTTP surface. |
+| **Other local processes** | **cannot reach it** | stdio by default; an opt-in local socket/pipe exists (`--socket`), never a network listener. Behind it, there is no listeninger, or HTTP surface. |
 
 The runtime is a **tool of its parent**, not a security boundary against it. What it defends is the
 *inside* of the protocol — the model, the child, and the capabilities it hands out.
