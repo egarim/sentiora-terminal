@@ -1,6 +1,6 @@
-// The only import of the PTY backend in the runtime: the seam is src/pty-backend.js
-// (docs/decisions/0006 item 1, and the process boundary 0009 proposes).
-import * as pty from './pty-backend.js';
+// Every PTY is created through the host seam (src/pty-host.js). The backend itself is imported only
+// there, so 0009's process boundary changes one file rather than every call site.
+import { createPtyHost } from './pty-host.js';
 import xterm from '@xterm/headless';
 import {createInterface} from 'node:readline';
 import {randomBytes} from 'node:crypto';
@@ -14,6 +14,8 @@ import {TokenStore} from './tokens.js';
 import {startSocketServer} from './socket-transport.js';
 const {Terminal}=xterm;
 export const sessions=new Map();
+// One host for the runtime. 0009 replaces its internals with a child process; the call sites do not move.
+export const host=createPtyHost();
 export const SESSION_LIMIT=16;
 // Ceiling on a per-session recording cap. A caller may ask for less; it may not ask
 // for more, because an unbounded recording is precisely the unbounded memory growth
@@ -253,7 +255,7 @@ async function createSession(p){
   const terminal=new Terminal({cols,rows,scrollback:SESSION_SCROLLBACK,allowProposedApi:true});
   let child;
   const childEnv=edge?sessionEnv({...env,SENTIORA_MAILBOX_CAPABILITY:edge.capability,SENTIORA_PARENT_SESSION:edge.parent}):sessionEnv(env);
-  try{child=pty.spawn(command,args,{name:'xterm-256color',cols,rows,cwd,env:childEnv,useConptyDll:conptyDll??conptyDllDefault});}
+  try{child=host.spawn(command,args,{name:'xterm-256color',cols,rows,cwd,env:childEnv,useConptyDll:conptyDll??conptyDllDefault});}
   catch(e){terminal.dispose();throw e;}
   let s;
   try{s=new Session(child,terminal,{recordInput:recordInput===true,recordBytes});
