@@ -63,8 +63,26 @@ async function startRuntime({ socket } = {}) {
     }
   }
 
+  // A request that does not block the caller: the cancellation test needs to hold an id while
+  // something else tries to cancel it.
+  function start(method, params) {
+    const id = ++nextId;
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+    const done = (async () => {
+      const deadline = Date.now() + 60000;
+      for (;;) {
+        const found = responses.find(response => response.id === id);
+        if (found) return found;
+        if (Date.now() > deadline) throw new Error(`no response for ${method}`);
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+    })();
+    return { id, done };
+  }
+
   return {
     request,
+    start,
     stderr: () => stderr,
     async call(method, params, timeoutMs) {
       const response = await request(method, params, timeoutMs);
@@ -277,12 +295,20 @@ test('AUTH-10b a socket token cannot cancel another client request', async t => 
   client.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { token: grant.token } });
   await client.next();
 
-  // The request-id space is global and client-chosen, so a socket token could otherwise cancel the
-  // parent's in-flight wait (#90, probe 7b). Refused outright.
-  client.send({ jsonrpc: '2.0', method: '$/cancelRequest', params: { id: 38 } });
-  const but = await client.next().catch(() => null);
-  if (but) assert.equal(but.error.code, -32001);
-  assert.match(but?.error?.message ?? 'no answer', /not available over the socket transport|no answer/);
+  // The id space is global and client-chosen, so a socket token could otherwise cancel the parent's
+  // in-flight wait (#90, probe 7b). The assertion that matters is the parent's: if the guard is
+  // removed, the parent receives -32800 and this test fails. A test that only checks "no answer" on
+  // the socket passes with the guard reverted (#95, finding 3).
+  const wait = runtime.start('terminal.wait', {
+    sessionId: session.sessionId, afterRevision: 0, timeoutMs: 3000,
+  });
+  client.send({ jsonrpc: '2.0', method: '$/cancelRequest', params: { id: wait.id } });
+  const refusedCancel = await client.next();
+  assert.equal(refusedCancel.error.code, -32001);
+  assert.match(refusedCancel.error.message, /not available over the socket transport/);
+
+  const parent = await wait.done;
+  assert.ok(parent.result, `the parent wait must not be cancelled by a socket token: ${JSON.stringify(parent.error)}`);
 });
 
 test('AUTH-11 a scoped token is an authority, not a suggestion', async t => {
@@ -326,6 +352,43 @@ test('AUTH-11 a scoped token is an authority, not a suggestion', async t => {
   recorder.send({ jsonrpc: '2.0', id: 3, method: 'terminal.type', params: { sessionId: session.sessionId, revision: 0, text: 'x' } });
   const recordTyped = await recorder.next();
   assert.equal(recordTyped.error.code, -32001, 'a record token cannot type');
+
+  await runtime.call('terminal.close', { sessionId: session.sessionId, owner: session.owner });
+});
+
+test('AUTH-12 the session list is observation, and needs observe', async t => {
+  const endpoint = endpointPath();
+  const runtime = await startRuntime({ socket: endpoint });
+  t.after(async () => { await runtime.stop(); await cleanupEndpoint(endpoint); });
+  await waitForEndpoint(endpoint);
+  const session = await runtime.create();
+
+  // #95 found the list returning the session's screen to an `input` token: the dispatch returned
+  // before the authorization block, undoing the check the deleted transport used to make.
+  const input = await runtime.call('terminal.grant', {
+    sessionId: session.sessionId, owner: session.owner, scopes: ['input'], ttlMs: 60000,
+  });
+  const client = await connect(endpoint);
+  t.after(() => client.end());
+  client.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { token: input.token } });
+  await client.next();
+  client.send({ jsonrpc: '2.0', id: 2, method: 'terminal.list', params: {} });
+  const refused = await client.next();
+  assert.equal(refused.error.code, -32001);
+  assert.match(refused.error.message, /Insufficient scope: terminal\.list requires observe/);
+
+  // The positive control: an observe token still gets its own session, and only its own.
+  const observe = await runtime.call('terminal.grant', {
+    sessionId: session.sessionId, owner: session.owner, scopes: ['observe'], ttlMs: 60000,
+  });
+  const viewer = await connect(endpoint);
+  t.after(() => viewer.end());
+  viewer.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { token: observe.token } });
+  await viewer.next();
+  viewer.send({ jsonrpc: '2.0', id: 2, method: 'terminal.list', params: {} });
+  const listed = await viewer.next();
+  assert.ok(Array.isArray(listed.result), `observe must be able to list: ${JSON.stringify(listed.error)}`);
+  assert.deepEqual(listed.result.map(entry => entry.sessionId), [session.sessionId]);
 
   await runtime.call('terminal.close', { sessionId: session.sessionId, owner: session.owner });
 });
