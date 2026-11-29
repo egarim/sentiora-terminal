@@ -38,11 +38,26 @@ approvals that had already been given, and the merge policy had to be negotiated
 7. **Standard development tooling is approved**, including MSVC build tools and Playwright, without
    introducing paid infrastructure.
 
+## Roles and what the builder may not do
+
+Work in this repository is described by three roles — **Builder**, **Reviewer**, **Verifier** —
+recorded in `docs/decisions/0003-three-roles-builder-reviewer-verifier.md`.
+
+- The **Builder** implements, fixes, writes tests, and **may commission reviews at will** without
+  asking the owner. Opening a review request is ordinary engineering.
+- The **Builder may never certify its own work as independently verified.** Tests the author ran are
+  *builder-verified*; that is a real and useful label, and it is not this one.
+- A **review result** is a record in `docs/reviews/` naming the reviewer, the commit, what was
+  executed and what was not examined. A comment saying "looks good" is not a review.
+
+Every claim about what works carries its role. `docs/release/readiness.md` has a *verified by*
+column for exactly this reason, and every row in it currently reads **builder**.
+
 ## Autonomy policy
 
 **Proceed autonomously** on: routine implementation, testing, documentation, development
-dependencies, issue creation and closure, pull requests, independently verified merges, and standard
-tooling.
+dependencies, issue creation and closure, pull requests, merging builder-verified work under the role
+rules in `docs/decisions/0003`, and standard tooling.
 
 **Experiment autonomously on isolated branches** for: alternative architectures, prerelease
 dependencies, native implementations, replacement libraries, and runtime isolation. An experiment
@@ -59,6 +74,7 @@ established quality requirements.
 | --- | --- |
 | merging over known intermittent failures | `docs/decisions/0001-merge-policy-over-intermittent-failures.md` |
 | node-pty version policy and the upgrade checklist | `docs/decisions/0002-node-pty-version-policy.md`, measurements on #21 |
+| builder / reviewer / verifier, and who may certify what | `docs/decisions/0003-three-roles-builder-reviewer-verifier.md`, `docs/reviews/README.md` |
 | what "stable" means, and which gates CI enforces | `docs/release/readiness.md` |
 | protocol shape, capabilities and what they never grant | `docs/streaming-and-recording.md`, `docs/security/trust-boundaries.md` |
 | desktop architecture and its limitations | `docs/desktop/living-terminal.md` |

@@ -38,6 +38,12 @@ postinstall patch ran before any test did.
 
 `npm test` is the first six rows: **299 passing, 0 failing**.
 
+## Who ran it
+
+**Builder-verified only.** Every command above was executed by the author of the changes under
+test. Under `docs/decisions/0003-three-roles-builder-reviewer-verifier.md` that is a real result and
+it is not independent verification. No Verifier has reproduced these numbers.
+
 ## What this run does *not* prove
 
 - **The CI matrix.** This is one machine. The five-OS, two-Node-version matrix and the non-root arm64
