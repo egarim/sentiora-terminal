@@ -1024,8 +1024,9 @@ test('AUTH-30 the in-flight limit is audited, not only refused', async t => {
   }
   await new Promise(resolve => setTimeout(resolve, 100));
 
-  // Two requests over the limit produce two refusals; the assertion is that each is recorded, not a
-  // hard-coded count that would break if MAX_INFLIGHT changed.
+  // 66 requests against a limit of 64 produce exactly two refusals -- which does pin MAX_INFLIGHT = 64.
+  // Stated as what it is rather than as "not a hard-coded count": it is one, deliberately, for a
+  // security constant.
   const refusals = audits.filter(event => event.reason === 'in-flight limit');
   assert.equal(refusals.length, 2, `expected two in-flight refusals, saw ${JSON.stringify(audits.map(e => e.reason))}`);
   assert.ok(socket.writes.some(frame => /Too many in-flight requests/.test(frame)), 'the refusal frame must still be written');
