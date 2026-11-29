@@ -529,3 +529,35 @@ test('ST14-16 a stalled write commits rather than killing a slow client session'
   assert.equal(closed.result, true);
   await untilGone(result.pid);
 });
+
+test('TK-07 a takeover whose response is lost leaves the session with its previous owner', opts, async t => {
+  const api = await registry(t);
+  const created = await api.create({ ...spawnFixture(), takeover: true });
+  const first = created.result;
+  assert.ok(first?.takeover, `the capability must be minted when it is asked for: ${JSON.stringify(created.error)}`);
+  const sessionId = first.sessionId;
+
+  // The rotation happens, and the response carrying the new owner token is never delivered.
+  const undelivered = await api.request(2, 'terminal.takeover', { sessionId, capability: first.takeover }, { deliver: false });
+  const attempted = undelivered.sent[0];
+  assert.ok(attempted?.result?.owner, 'the response was built, so nobody holds the token it carried');
+
+  // #92, finding 2: before the fix this session was stranded -- the old token was retired, the
+  // capability consumed, and the caller had no way back into its own session.
+  const observed = (await api.request(3, 'terminal.observe', { sessionId })).sent[0];
+  assert.ok(observed.result, `the session must survive an undelivered takeover: ${JSON.stringify(observed.error)}`);
+  const typed = (await api.request(4, 'terminal.type', {
+    sessionId, owner: first.owner, revision: observed.result.revision, text: 'x',
+  })).sent[0];
+  assert.ok(typed.result, `the previous owner must still be able to type: ${JSON.stringify(typed.error)}`);
+
+  const retried = (await api.request(5, 'terminal.takeover', { sessionId, capability: first.takeover })).sent[0];
+  assert.ok(retried.result?.owner, `the capability must still be usable: ${JSON.stringify(retried.error)}`);
+
+  // Delivered this time, so it is a real takeover: the old owner is told it lost the keyboard.
+  const displaced = (await api.request(6, 'terminal.type', {
+    sessionId, owner: first.owner, revision: typed.result.revision, text: 'y',
+  })).sent[0];
+  assert.match(JSON.stringify(displaced.error ?? {}), /Ownership lost/);
+  await api.close(sessionId, retried.result.owner);
+});
