@@ -781,6 +781,11 @@ test('AUTH-26 an oversized line closes the connection as a barrier, not a sugges
   socket.emit('data', JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { token: 'fake-token' } }) + '\n');
   await new Promise(resolve => setTimeout(resolve, 10));
 
+  // Prove the handshake works, or the barrier assertion below is vacuous (verifier, #92).
+  socket.emit('data', JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'terminal.observe', params: { sessionId: 's1' } }) + '\n');
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(handled.length, 1, 'an authorised request must reach the dispatcher before the barrier is tested');
+
   socket.emit('data', 'x'.repeat(1024 * 1024 + 16));
   assert.ok(socket.writes.some(frame => /Request line too long/.test(frame)), 'the refusal must be written');
   assert.ok(audits.some(event => event.reason === 'line too long'), 'the refusal must be audited');
@@ -789,7 +794,7 @@ test('AUTH-26 an oversized line closes the connection as a barrier, not a sugges
   // #124 M2: on an authenticated connection a later line WOULD reach the dispatcher without the barrier.
   socket.emit('data', JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'terminal.observe', params: { sessionId: 's1' } }) + '\n');
   await new Promise(resolve => setTimeout(resolve, 50));
-  assert.deepEqual(handled, [], 'a line sent after the refusal must not reach the dispatcher');
+  assert.equal(handled.length, 1, 'a line sent after the refusal must not reach the dispatcher');
 });
 
 test('AUTH-27 a malformed line is audited, asserted from the call', async t => {
@@ -866,4 +871,43 @@ test('AUTH-28 a client that will not read is cut off by a byte budget', async t 
 
   assert.ok(audits.some(event => event.reason === 'not reading'), `expected a not-reading audit, saw ${JSON.stringify(audits)}`);
   assert.equal(socket.destroyed, true, 'a client that takes nothing must not keep the connection');
+});
+
+test('AUTH-28b a drain resets the budget instead of accumulating forever', async t => {
+  const { startSocketServer } = await import('../src/socket-transport.js');
+  const { EventEmitter } = await import('node:events');
+  const previous = process.env.SENTIORA_MAX_BUFFERED_BYTES;
+  process.env.SENTIORA_MAX_BUFFERED_BYTES = '1000';
+  t.after(() => {
+    if (previous === undefined) delete process.env.SENTIORA_MAX_BUFFERED_BYTES;
+    else process.env.SENTIORA_MAX_BUFFERED_BYTES = previous;
+  });
+  const audits = [];
+  const remote = startSocketServer({
+    path: join(tmpdir(), `sentiora-fake-${Date.now()}-d.sock`),
+    tokens: { verify: () => ({ id: 't1', sessionId: 's1', scopes: ['observe'], expiresAt: Date.now() + 60000 }), noteUse: () => {} },
+    handleRequest: async (line, respond) => { await respond({ jsonrpc: '2.0', id: 1, result: { pad: 'x'.repeat(600) } }); },
+    audit: event => audits.push(event),
+  });
+  t.after(() => remote.close().catch(() => {}));
+  const socket = new EventEmitter();
+  socket.destroyed = false;
+  socket.setEncoding = () => {};
+  socket.write = () => false;
+  socket.end = callback => { if (callback) callback(); };
+  socket.destroy = () => { socket.destroyed = true; socket.emit('close'); };
+  socket.pause = () => {};
+  socket.resume = () => {};
+  remote.handleConnection(socket);
+  socket.emit('data', JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize', params: { token: 'x' } }) + '\n');
+  await new Promise(resolve => setTimeout(resolve, 10));
+  // Three frames of ~600 bytes against a 1000-byte budget: only the drain keeps it alive.
+  for (let i = 0; i < 3; i += 1) {
+    socket.emit('data', JSON.stringify({ jsonrpc: '2.0', id: 10 + i, method: 'terminal.observe', params: { sessionId: 's1' } }) + '\n');
+    await new Promise(resolve => setTimeout(resolve, 10));
+    socket.emit('drain');
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.equal(socket.destroyed, false, 'a client that drains must not be cut off');
+  assert.equal(audits.filter(event => event.reason === 'not reading').length, 0);
 });
