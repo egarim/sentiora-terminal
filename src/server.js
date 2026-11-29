@@ -316,7 +316,13 @@ export async function dispatch(method,p,deferred,auth=null){
   // changed shape.
   if(method==='initialize')return {protocolVersion:1,platform:process.platform,arch:process.arch,conptyDll:conptyDllDefault,stream:1,recording:1,mailbox:1};
   if(method==='terminal.create'){const created=await createSession(p);deferred.push(created);return created.result;}
-  if(method==='terminal.list')return Promise.all((auth?[sessions.get(auth.sessionId)].filter(Boolean):[...sessions.values()]).map(async s=>({...await s.observe(),parent:sessionParent.get(s.id)??null})));
+  if(method==='terminal.list'){
+  // The list is observation: a token without `observe` must not read it. #95 found this returning the
+  // session's screen to an `input` token -- a regression against the transport #94 removed, where the
+  // list was filtered but also scope-checked.
+  if(auth&&!auth.scopes.includes(SCOPE_FOR_METHOD['terminal.list']))throw unauthorized(`Insufficient scope: ${method} requires ${SCOPE_FOR_METHOD['terminal.list']}`);
+  return Promise.all((auth?[sessions.get(auth.sessionId)].filter(Boolean):[...sessions.values()]).map(async s=>({...await s.observe(),parent:sessionParent.get(s.id)??null})));
+}
 
   const s=sessions.get(p.sessionId);if(!s)throw Error('Unknown session');
   // One token, one session, one scope. A token that could name another session would be a wider
