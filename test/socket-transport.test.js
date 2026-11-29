@@ -258,7 +258,7 @@ test('AUTH-05 the socket cannot create sessions or move authority', async t => {
     client.send({ jsonrpc: '2.0', id, method, params });
     const response = await client.next();
     assert.equal(response.error.code, -32001);
-    assert.match(response.error.message, /not available over the socket transport/);
+    assert.match(response.error.message, /not available to a delegated token/);
   }
 });
 
@@ -283,4 +283,49 @@ test('AUTH-10b a socket token cannot cancel another client request', async t => 
   const but = await client.next().catch(() => null);
   if (but) assert.equal(but.error.code, -32001);
   assert.match(but?.error?.message ?? 'no answer', /not available over the socket transport|no answer/);
+});
+
+test('AUTH-11 a scoped token is an authority, not a suggestion', async t => {
+  const endpoint = endpointPath();
+  const runtime = await startRuntime({ socket: endpoint });
+  t.after(async () => { await runtime.stop(); await cleanupEndpoint(endpoint); });
+  await waitForEndpoint(endpoint);
+  const session = await runtime.create();
+
+  // Before #92 an input token was issued, scope-checked, and then refused by the dispatcher for
+  // lacking the owner token -- the scope was decoration. Each of these is now the authority.
+  const input = await runtime.call('terminal.grant', {
+    sessionId: session.sessionId, owner: session.owner, scopes: ['input'], ttlMs: 60000,
+  });
+  const client = await connect(endpoint);
+  t.after(() => client.end());
+  client.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { token: input.token } });
+  await client.next();
+
+  client.send({ jsonrpc: '2.0', id: 2, method: 'terminal.observe', params: { sessionId: session.sessionId } });
+  const observeRefused = await client.next();
+  assert.equal(observeRefused.error.code, -32001, 'an input token cannot observe');
+
+  client.send({ jsonrpc: '2.0', id: 3, method: 'terminal.type', params: { sessionId: session.sessionId, revision: 0, text: 'x' } });
+  const typed = await client.next();
+  // The owner token is not in the request: the token itself is the authority. A stale revision is a
+  // legitimate answer (output arrived); "Input ownership required" would mean the scope is still inert.
+  assert.ok(typed.result || /Stale observation/.test(typed.error?.message ?? ''), `input token must be able to type: ${JSON.stringify(typed.error)}`);
+
+  // A record token reads the recording, and cannot type.
+  const record = await runtime.call('terminal.grant', {
+    sessionId: session.sessionId, owner: session.owner, scopes: ['record'], ttlMs: 60000,
+  });
+  const recorder = await connect(endpoint);
+  t.after(() => recorder.end());
+  recorder.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { token: record.token } });
+  await recorder.next();
+  recorder.send({ jsonrpc: '2.0', id: 2, method: 'terminal.recording', params: { sessionId: session.sessionId } });
+  const recording = await recorder.next();
+  assert.ok(recording.result, `record token must read the recording: ${JSON.stringify(recording.error)}`);
+  recorder.send({ jsonrpc: '2.0', id: 3, method: 'terminal.type', params: { sessionId: session.sessionId, revision: 0, text: 'x' } });
+  const recordTyped = await recorder.next();
+  assert.equal(recordTyped.error.code, -32001, 'a record token cannot type');
+
+  await runtime.call('terminal.close', { sessionId: session.sessionId, owner: session.owner });
 });
