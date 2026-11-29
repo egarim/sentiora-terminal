@@ -36,7 +36,7 @@ export class TokenStore {
    * an error rather than being dropped, because a caller that asks for something it cannot have has a
    * bug, and silently narrowing it hides the bug until it matters.
    */
-  grant({ sessionId, scopes, ttlMs = this.#ttlMs } = {}) {
+  grant({ sessionId, scopes, ttlMs = this.#ttlMs, label = null } = {}) {
     if (typeof sessionId !== 'string' || !sessionId) throw Error('Invalid session');
     if (!Array.isArray(scopes) || scopes.length === 0) throw Error('Invalid scopes');
     const unknown = scopes.filter(scope => !SCOPES.includes(scope));
@@ -46,9 +46,11 @@ export class TokenStore {
     const token = randomBytes(32).toString('hex');
     const id = `tok-${(++this.#counter).toString(36)}`;
     const expiresAt = Date.now() + lifetime;
-    this.#byHash.set(hashOf(token), { id, sessionId, scopes: [...new Set(scopes)], expiresAt });
+    // A label names the delegate for attribution; it is a description, never a secret, and bounded.
+    const safeLabel = typeof label === 'string' && label.trim() ? label.trim().slice(0, 64) : null;
+    this.#byHash.set(hashOf(token), { id, sessionId, scopes: [...new Set(scopes)], expiresAt, label: safeLabel });
     this.#audit({ event: 'token.issue', tokenId: id, sessionId, scopes: [...new Set(scopes)], expiresAt });
-    return { token, tokenId: id, sessionId, scopes: [...new Set(scopes)], expiresAt };
+    return { token, tokenId: id, sessionId, scopes: [...new Set(scopes)], expiresAt, label: safeLabel };
   }
 
   /** The grant for a live token, or null. Expiry is applied here, not by the caller. */
