@@ -508,8 +508,21 @@ test('AUTH-15 a line with no newline is bounded, and the connection closes', asy
 });
 
 test('AUTH-16 the connection count is bounded', async t => {
+  // This test holds 64 connections open without authenticating them, then expects the 65th to be
+  // refused. Against the default 10 s handshake deadline, a CI runner slow enough to spend more
+  // than that opening 64 sockets would have the earliest ones destroyed -- freeing a slot and
+  // letting the 65th in. That is what windows-latest saw. My earlier refutation of this (setting
+  // the deadline to 200 ms and still passing) was invalid: it only showed that *local* setup is
+  // far faster than 200 ms per connection, not that CI is faster than 10 s. Raised here so the
+  // test measures the connection cap and not the deadline.
+  const previous = process.env.SENTIORA_HANDSHAKE_TIMEOUT_MS;
+  process.env.SENTIORA_HANDSHAKE_TIMEOUT_MS = '120000';
   const endpoint = endpointPath();
   const runtime = await startRuntime({ socket: endpoint });
+  t.after(() => {
+    if (previous === undefined) delete process.env.SENTIORA_HANDSHAKE_TIMEOUT_MS;
+    else process.env.SENTIORA_HANDSHAKE_TIMEOUT_MS = previous;
+  });
   const opened = [];
   t.after(async () => {
     for (const client of opened) client.end();
