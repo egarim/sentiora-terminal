@@ -600,5 +600,13 @@ test('TK-08 a handover whose response is lost leaves the session with its owner'
   })).sent[0];
   assert.match(JSON.stringify(displaced.error ?? {}), /Ownership lost/);
   assert.equal((api.stderr.match(/handover\.rotate/g) ?? []).length, 1, 'exactly one rotation audit for one delivered handover');
+  // #92: the recording boundary marker was unasserted -- deleting markBoundary('handover') left this
+  // test green. A delivered handover must be marked where a replayer can see it.
+  const recording = (await api.request(9, 'terminal.recording', { sessionId, owner: retried.result.owner })).sent[0];
+  const events = recording.result?.events ?? [];
+  assert.ok(
+    events.some(event => event?.kind === 'boundary' && event?.reason === 'handover'),
+    `a delivered handover must leave a boundary marker, saw ${JSON.stringify(events.map(e => e?.kind))}`,
+  );
   await api.close(sessionId, retried.result.owner);
 });
