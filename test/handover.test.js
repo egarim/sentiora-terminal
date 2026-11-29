@@ -394,17 +394,27 @@ test('TK-09 both owners typing at the instant of a handover leave exactly one wr
   assert.equal(typeof nextOwner, 'string', 'the handover must produce a new owner');
   assert.notEqual(nextOwner, session.owner, 'the handover rotates the owner token');
 
+  // The revision can move between observe and type -- the racing write, or the child echoing it -- and
+  // a fixed revision then fails with `Stale observation`. That is the fixture's normal behaviour, not a
+  // property under test here, so the write is retried against a fresh snapshot (#152).
+  const typeAs = async (owner, text) => {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const snap = await runtime.call('terminal.observe', { sessionId: session.sessionId });
+      const answer = await runtime.request('terminal.type', {
+        sessionId: session.sessionId, owner, revision: snap.revision, text,
+      });
+      if (!/Stale observation/.test(JSON.stringify(answer.error ?? {}))) return answer;
+    }
+    throw new Error('could not obtain a current revision to type against');
+  };
+
   const after = await runtime.call('terminal.observe', { sessionId: session.sessionId });
 
-  const displaced = await runtime.request('terminal.type', {
-    sessionId: session.sessionId, owner: session.owner, revision: after.revision, text: 'BBB',
-  });
+  const displaced = await typeAs(session.owner, 'BBB');
   assert.match(JSON.stringify(displaced.error ?? {}), /Ownership lost/,
     'the displaced owner must be refused after the handover');
 
-  const fromNew = await runtime.request('terminal.type', {
-    sessionId: session.sessionId, owner: nextOwner, revision: after.revision, text: 'CCC',
-  });
+  const fromNew = await typeAs(nextOwner, 'CCC');
   assert.ok(fromNew.result, `the new owner must be able to type: ${JSON.stringify(fromNew.error)}`);
 
   await new Promise(resolve => setTimeout(resolve, 300));
