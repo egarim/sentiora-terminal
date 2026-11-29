@@ -69,6 +69,8 @@ export function startSocketServer({ path, tokens, handleRequest, audit = () => {
     let inflight = 0;
 
     let buffer = '';
+    // Set once this connection has refused a line: further data must not be processed (#124, M2).
+    let refusing = false;
     let paused = false;
     socket.on('drain', () => { if (paused) { paused = false; socket.resume(); } });
     const send = payload => {
@@ -85,8 +87,10 @@ export function startSocketServer({ path, tokens, handleRequest, audit = () => {
     };
 
     socket.on('data', chunk => {
+      if (refusing) return;
       buffer += chunk;
       if (buffer.length > MAX_LINE_BYTES) {
+        refusing = true;
         send({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Request line too long' } });
         audit({ event: 'socket.rejected', reason: 'line too long', bytes: buffer.length });
         buffer = '';
