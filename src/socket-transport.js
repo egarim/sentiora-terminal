@@ -11,33 +11,6 @@
 import net from 'node:net';
 import { existsSync, unlinkSync } from 'node:fs';
 
-/** Which scope a method needs. Anything unlisted needs `admin` and is refused outright below. */
-const METHOD_SCOPE = {
-  'terminal.observe': 'observe',
-  'terminal.wait': 'observe',
-  'terminal.list': 'observe',
-  'terminal.stream': 'observe',
-  'terminal.type': 'input',
-  'terminal.key': 'input',
-  'terminal.resize': 'input',
-  'terminal.close': 'input',
-  'terminal.post': 'mailbox',
-  'terminal.mailbox': 'mailbox',
-  'terminal.recording': 'record',
-};
-
-/** Methods a socket client may never call, whatever its scopes. */
-const REMOTE_REFUSED = new Set([
-  // No remote session creation: an allowlist of shells is a policy the runtime does not have yet,
-  // and "any remote token can spawn a shell" is not a safe default (T5 in the threat model).
-  'terminal.create',
-  // These move authority around; they stay on the trusted side.
-  'terminal.grant',
-  'terminal.revoke',
-  'terminal.takeover',
-  'terminal.handover',
-]);
-
 const unauthorized = message => Object.assign(new Error(message), { code: -32001 });
 
 /**
@@ -152,44 +125,10 @@ export function startSocketServer({ path, tokens, handleRequest, audit = () => {
         return;
       }
 
-      const required = METHOD_SCOPE[method];
-      if (required === undefined) {
-        const refused = REMOTE_REFUSED.has(method) || method === 'unknown';
-        send({
-          jsonrpc: '2.0',
-          id: request?.id ?? null,
-          error: {
-            code: -32001,
-            message: refused
-              ? `Method not available over the socket transport: ${method}`
-              : `Unknown method: ${method}`,
-          },
-        });
-        tokens.noteUse(grant.id, grant.sessionId, method, 'refused');
-        return;
-      }
-      if (!grant.scopes.includes(required)) {
-        send({
-          jsonrpc: '2.0',
-          id: request?.id ?? null,
-          error: { code: -32001, message: `Insufficient scope: ${method} requires ${required}` },
-        });
-        tokens.noteUse(grant.id, grant.sessionId, method, 'insufficient-scope');
-        return;
-      }
-      // One token, one session. A scoped token that could name another session would be a wider
-      // authority than it was granted, whatever its scopes say.
-      const sessionId = request?.params?.sessionId;
-      if (method !== 'terminal.list' && sessionId !== undefined && sessionId !== grant.sessionId) {
-        send({
-          jsonrpc: '2.0',
-          id: request?.id ?? null,
-          error: { code: -32001, message: 'Token is scoped to a different session' },
-        });
-        tokens.noteUse(grant.id, grant.sessionId, method, 'wrong-session');
-        return;
-      }
-
+      // Authorization happens in dispatch (#92): the token travels with the request as its
+      // authority, and the dispatcher is the one place that knows what each method needs. Keeping a
+      // second table here is what made every non-observe scope inert -- the transport said yes and
+      // the dispatcher then asked for a different credential.
       tokens.noteUse(grant.id, grant.sessionId, method);
       await handleRequest(line, async payload => {
         // `terminal.list` would otherwise hand a scoped token every session's observation.
@@ -198,7 +137,7 @@ export function startSocketServer({ path, tokens, handleRequest, audit = () => {
           return send({ ...payload, result: only });
         }
         return send(payload);
-      });
+      }, grant);
     };
   });
 
@@ -223,5 +162,4 @@ export function startSocketServer({ path, tokens, handleRequest, audit = () => {
   };
 }
 
-export { METHOD_SCOPE, REMOTE_REFUSED };
 export { unauthorized };
