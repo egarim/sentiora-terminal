@@ -38,6 +38,19 @@ approvals that had already been given, and the merge policy had to be negotiated
 7. **Standard development tooling is approved**, including MSVC build tools and Playwright, without
    introducing paid infrastructure.
 
+
+8. **node-pty 1.2-beta is authorized for experimental adoption** on an isolated branch. `main` stays
+   on stable 1.1.0 while comparative experiments run. The experiment must measure native crashes,
+   shutdown hangs, resource consumption, session cleanup, concurrent workloads and endurance. If the
+   beta does not fix the native crash, alternative backends and process isolation are authorized
+   investigations. No further authorization is required for these experiments.
+   See `docs/decisions/0004-node-pty-1-2-experiment.md`.
+
+9. **The builder may commission separate agents as Independent Reviewer and Independent Verifier.**
+   The reviewer need not be human; it must be a separate context that is not the author. Issue #87 is
+   assigned to the Independent Reviewer. **A review gate blocks certification and closure; it does
+   not block development, experiments or evidence preparation.** See
+   `docs/decisions/0005-commissioned-review-roles.md`.
 ## Roles and what the builder may not do
 
 Work in this repository is described by three roles — **Builder**, **Reviewer**, **Verifier** —
@@ -49,6 +62,11 @@ recorded in `docs/decisions/0003-three-roles-builder-reviewer-verifier.md`.
   *builder-verified*; that is a real and useful label, and it is not this one.
 - A **review result** is a record in `docs/reviews/` naming the reviewer, the commit, what was
   executed and what was not examined. A comment saying "looks good" is not a review.
+
+The owner has designated the roles: this agent is the **Sentiora Builder**; the **Independent Reviewer**
+and **Independent Verifier** are separate agents commissioned for the purpose (#87).
+A review gate prevents **certification and closure** — it never prevents development, experiments or the
+preparation of review evidence.
 
 Every claim about what works carries its role. `docs/release/readiness.md` has a *verified by*
 column for exactly this reason, and every row in it currently reads **builder**.
@@ -75,6 +93,8 @@ established quality requirements.
 | merging over known intermittent failures | `docs/decisions/0001-merge-policy-over-intermittent-failures.md` |
 | node-pty version policy and the upgrade checklist | `docs/decisions/0002-node-pty-version-policy.md`, measurements on #21 |
 | builder / reviewer / verifier, and who may certify what | `docs/decisions/0003-three-roles-builder-reviewer-verifier.md`, `docs/reviews/README.md` |
+| node-pty 1.2-beta experiment and its measurements | `docs/decisions/0004-node-pty-1-2-experiment.md` |
+| commissioned review roles, and gate vs. blocker | `docs/decisions/0005-commissioned-review-roles.md` |
 | what "stable" means, and which gates CI enforces | `docs/release/readiness.md` |
 | protocol shape, capabilities and what they never grant | `docs/streaming-and-recording.md`, `docs/security/trust-boundaries.md` |
 | desktop architecture and its limitations | `docs/desktop/living-terminal.md` |
