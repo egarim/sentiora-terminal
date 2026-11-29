@@ -7,6 +7,11 @@ const CLOSE_GRACE_MS = 2000;
 export function dimensions(cols,rows) {
   if (!Number.isInteger(cols)||!Number.isInteger(rows)||cols<2||cols>300||rows<2||rows>150) throw Error('Invalid dimensions');
 }
+// A blocked wait holds a timer and a closure for as long as it lives. A connection that is destroyed
+// leaves its waits running (#109: 1,280 waiters with 0 connections), so the set is bounded here as
+// well as in the transport -- the session is the thing that actually accumulates them.
+const MAX_WAITERS = Number(process.env.SENTIORA_MAX_WAITERS ?? 512);
+
 export class Session {
   // Lifecycle states, in order: 'spawned' (child exists, nothing rendered yet)
   // -> 'operational' (the emulator has rendered at least one chunk) -> 'exited'
@@ -135,6 +140,7 @@ export class Session {
     await this.pending;
     if(this.revision===after&&!this.exit&&!this.closed)await new Promise(resolve=>{
       const wake=()=>{clearTimeout(timer);this.waiters.delete(wake);resolve();};
+      if(this.waiters.size>=MAX_WAITERS)throw Error('Too many waiters');
       const timer=setTimeout(wake,Math.min(timeout,30000));this.waiters.add(wake);
     });
     return this.observe();

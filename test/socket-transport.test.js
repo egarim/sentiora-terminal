@@ -644,3 +644,43 @@ test('AUTH-21 the handshake deadline closes an unauthenticated connection', asyn
   assert.match(runtime.stderr(), /handshake timeout/);
 });
 
+test('AUTH-23 a session bounds its blocked waiters', async t => {
+  const endpoint = endpointPath();
+  const previous = process.env.SENTIORA_MAX_WAITERS;
+  process.env.SENTIORA_MAX_WAITERS = '4';
+  const runtime = await startRuntime({ socket: endpoint });
+  t.after(async () => {
+    if (previous === undefined) delete process.env.SENTIORA_MAX_WAITERS;
+    else process.env.SENTIORA_MAX_WAITERS = previous;
+    await runtime.stop();
+    await cleanupEndpoint(endpoint);
+  });
+  await waitForEndpoint(endpoint);
+  const session = await runtime.create();
+  const grant = await runtime.call('terminal.grant', {
+    sessionId: session.sessionId, owner: session.owner, scopes: ['observe'], ttlMs: 60000,
+  });
+  const revision = await settledRevision(runtime, session.sessionId);
+
+  const client = await connect(endpoint);
+  t.after(() => client.end());
+  client.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { token: grant.token } });
+  await client.next();
+
+  // More waits than the cap: the extra ones must be refused rather than accumulating (#109).
+  for (let i = 0; i < 8; i += 1) {
+    client.send({
+      jsonrpc: '2.0', id: 200 + i, method: 'terminal.wait',
+      params: { sessionId: session.sessionId, afterRevision: revision, timeoutMs: 5000 },
+    });
+  }
+
+  let refused = null;
+  for (let i = 0; i < 8 && refused === null; i += 1) {
+    const answer = await client.next(20000).catch(() => null);
+    if (!answer) break;
+    if (/Too many waiters/.test(answer.error?.message ?? '')) refused = answer;
+  }
+  assert.ok(refused, 'a session must refuse waits beyond its cap');
+  client.end();
+});
