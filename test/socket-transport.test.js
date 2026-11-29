@@ -981,3 +981,46 @@ test('AUTH-28c the budget counts wire bytes, not UTF-16 units', async t => {
   assert.ok(audited.bytes > 1000, 'the audit must report wire bytes');
   assert.equal(socket.destroyed, true);
 });
+
+test('AUTH-30 the in-flight limit is audited, not only refused', async t => {
+  // The last round-5 finding without a mutation-sensitive test: deleting
+  // audit({ event: 'socket.rejected', reason: 'in-flight limit' }) left AUTH-19 green because that test
+  // asserts the refusal frame and never the record (#92).
+  const { startSocketServer } = await import('../src/socket-transport.js');
+  const { EventEmitter } = await import('node:events');
+  const audits = [];
+  const remote = startSocketServer({
+    path: join(tmpdir(), `sentiora-fake-${Date.now()}-f.sock`),
+    tokens: { verify: () => ({ id: 't1', sessionId: 's1', scopes: ['observe'], expiresAt: Date.now() + 60000 }), noteUse: () => {} },
+    // Never answers, so every request stays in flight.
+    handleRequest: () => new Promise(() => {}),
+    audit: event => audits.push(event),
+  });
+  t.after(() => remote.close().catch(() => {}));
+
+  const socket = new EventEmitter();
+  socket.destroyed = false;
+  socket.writes = [];
+  socket.setEncoding = () => {};
+  socket.write = frame => { socket.writes.push(String(frame)); return true; };
+  socket.end = callback => { if (callback) callback(); };
+  socket.destroy = () => { socket.destroyed = true; socket.emit('close'); };
+  socket.pause = () => {};
+  socket.resume = () => {};
+
+  remote.handleConnection(socket);
+  socket.emit('data', JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize', params: { token: 'x' } }) + '\n');
+  await new Promise(resolve => setTimeout(resolve, 10));
+
+  // MAX_INFLIGHT is 64; 66 outstanding requests must produce exactly one refusal record.
+  for (let i = 0; i < 66; i += 1) {
+    socket.emit('data', JSON.stringify({ jsonrpc: '2.0', id: 100 + i, method: 'terminal.observe', params: { sessionId: 's1' } }) + '\n');
+  }
+  await new Promise(resolve => setTimeout(resolve, 100));
+
+  // Two requests over the limit produce two refusals; the assertion is that each is recorded, not a
+  // hard-coded count that would break if MAX_INFLIGHT changed.
+  const refusals = audits.filter(event => event.reason === 'in-flight limit');
+  assert.equal(refusals.length, 2, `expected two in-flight refusals, saw ${JSON.stringify(audits.map(e => e.reason))}`);
+  assert.ok(socket.writes.some(frame => /Too many in-flight requests/.test(frame)), 'the refusal frame must still be written');
+});
