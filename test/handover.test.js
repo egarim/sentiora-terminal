@@ -394,23 +394,37 @@ test('TK-09 both owners typing at the instant of a handover leave exactly one wr
   assert.equal(typeof nextOwner, 'string', 'the handover must produce a new owner');
   assert.notEqual(nextOwner, session.owner, 'the handover rotates the owner token');
 
+  // The revision can move between observe and type -- the racing write, or the child echoing it -- and
+  // a fixed revision then fails with `Stale observation`. That is the fixture's normal behaviour, not a
+  // property under test here, so the write is retried against a fresh snapshot (#152).
+  const typeAs = async (owner, text) => {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const snap = await runtime.call('terminal.observe', { sessionId: session.sessionId });
+      const answer = await runtime.request('terminal.type', {
+        sessionId: session.sessionId, owner, revision: snap.revision, text,
+      });
+      if (!/Stale observation/.test(JSON.stringify(answer.error ?? {}))) return answer;
+    }
+    throw new Error('could not obtain a current revision to type against');
+  };
+
   const after = await runtime.call('terminal.observe', { sessionId: session.sessionId });
 
-  const displaced = await runtime.request('terminal.type', {
-    sessionId: session.sessionId, owner: session.owner, revision: after.revision, text: 'BBB',
-  });
+  const displaced = await typeAs(session.owner, 'BBB');
   assert.match(JSON.stringify(displaced.error ?? {}), /Ownership lost/,
     'the displaced owner must be refused after the handover');
 
-  const fromNew = await runtime.request('terminal.type', {
-    sessionId: session.sessionId, owner: nextOwner, revision: after.revision, text: 'CCC',
-  });
+  const fromNew = await typeAs(nextOwner, 'CCC');
   assert.ok(fromNew.result, `the new owner must be able to type: ${JSON.stringify(fromNew.error)}`);
 
   await new Promise(resolve => setTimeout(resolve, 300));
   const final = await runtime.call('terminal.observe', { sessionId: session.sessionId, owner: nextOwner });
   const screen = JSON.stringify(final);
-  const count = needle => (screen.match(new RegExp(needle, 'g')) ?? []).length;
+  // The fixture echoes each stdin CHUNK as one RAW:<hex> line, so a write may arrive split. Concatenate
+  // the hex stream before counting: otherwise this asserts on chunk boundaries, a transport detail, and
+  // failed on macos-latest for that reason (#151 correction).
+  const stream = [...screen.matchAll(/RAW:([0-9a-f]+)/g)].map(match => match[1]).join('');
+  const count = needle => (stream.match(new RegExp(needle, 'g')) ?? []).length;
 
   // RAW:414141 is the racing write, RAW:424242 the refused one, RAW:434343 the new owner's.
   // The assertion that makes this a criterion rather than a suggestion: the racing write's response
