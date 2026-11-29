@@ -717,6 +717,12 @@ Eight consecutive runs on Windows 11 ARM64 build 26200, Node v24.18.1, after the
 
 ### Interaction tests in a real browser (E2E-01..07)
 
+> **Counts below are from the first slice.** Seventeen browser tests now run in CI
+> (`E2E-01..17`): the seven here, plus viewer tree and log (`E2E-08`/`09`), the two-directional
+> exchange (`E2E-10`), cascade close (`E2E-11`), log replay (`E2E-12`), the split and its focus
+> (`E2E-13`/`14`), settings across a reopen (`E2E-15`), process exit (`E2E-16`) and takeover
+> (`E2E-17`). Recorded after independent verification (#89) found this section stale.
+
 `npm --prefix apps/desktop run test:e2e` builds the UI, boots the real loopback IPC server with a
 **scriptable fake runtime** standing in for a shell, and drives the built page in Chromium. The fake is
 deliberate: the question is what the UI does with a session, not whether ConPTY works — that is

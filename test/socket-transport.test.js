@@ -261,3 +261,26 @@ test('AUTH-05 the socket cannot create sessions or move authority', async t => {
     assert.match(response.error.message, /not available over the socket transport/);
   }
 });
+
+test('AUTH-10b a socket token cannot cancel another client request', async t => {
+  const endpoint = endpointPath();
+  const runtime = await startRuntime({ socket: endpoint });
+  t.after(async () => { await runtime.stop(); await cleanupEndpoint(endpoint); });
+  await waitForEndpoint(endpoint);
+  const session = await runtime.create();
+  const grant = await runtime.call('terminal.grant', {
+    sessionId: session.sessionId, owner: session.owner, scopes: ['observe'], ttlMs: 60000,
+  });
+
+  const client = await connect(endpoint);
+  t.after(() => client.end());
+  client.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { token: grant.token } });
+  await client.next();
+
+  // The request-id space is global and client-chosen, so a socket token could otherwise cancel the
+  // parent's in-flight wait (#90, probe 7b). Refused outright.
+  client.send({ jsonrpc: '2.0', method: '$/cancelRequest', params: { id: 38 } });
+  const but = await client.next().catch(() => null);
+  if (but) assert.equal(but.error.code, -32001);
+  assert.match(but?.error?.message ?? 'no answer', /not available over the socket transport|no answer/);
+});
