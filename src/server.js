@@ -361,6 +361,10 @@ export async function dispatch(method,p,deferred){
       while(s.retiredOwners.size>8)s.retiredOwners.delete(s.retiredOwners.values().next().value);
       const next=randomBytes(24).toString('hex');
       s.owner=next;
+      // A new owner must not inherit the previous one's delegations -- the same rule close and
+      // takeover already apply. #90 found this missing here: an observe token survived a handover
+      // on the same socket and on a new connection.
+      tokens.revokeSession(s.id);
       return {owner:next};
     }
     default:throw Error('Unknown method');
