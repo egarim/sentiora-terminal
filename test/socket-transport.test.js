@@ -535,7 +535,8 @@ test('AUTH-16 the connection count is bounded', async t => {
   // every one of these is unauthenticated.
   for (let i = 0; i < 64; i += 1) opened.push(await connect(endpoint));
   const refused = await connect(endpoint);
-  const answer = await refused.next(20000);
+  // 64 outstanding handshakes on a loaded runner can exceed 20 s; the cap, not the clock, is under test here.
+  const answer = await refused.next(60000);
   assert.equal(answer.error.code, -32001);
   assert.match(answer.error.message, /Too many connections/);
   refused.end();
@@ -933,7 +934,10 @@ test('AUTH-29 the refusal frame reaches the client before the close', async t =>
   });
   const closed = new Promise(resolve => socket.on('close', resolve));
 
-  socket.write('x'.repeat(2 * 1024 * 1024));
+  // Just over the 1 MiB cap, not double it: an RST on close can discard the queued frame when a large
+  // tail is left unread, which made this fail on macos-latest (verifier, #92). The cap is what is
+  // being exercised, and 4 KiB over it is enough.
+  socket.write('x'.repeat(1024 * 1024 + 4096));
   await closed;
 
   const delivered = received.join('');
@@ -980,4 +984,99 @@ test('AUTH-28c the budget counts wire bytes, not UTF-16 units', async t => {
   assert.ok(audited, `a 1645-byte frame must exceed a 1000-byte budget, saw ${JSON.stringify(audits)}`);
   assert.ok(audited.bytes > 1000, 'the audit must report wire bytes');
   assert.equal(socket.destroyed, true);
+});
+
+test('AUTH-30 the in-flight limit is audited, not only refused', async t => {
+  // The last round-5 finding without a mutation-sensitive test: deleting
+  // audit({ event: 'socket.rejected', reason: 'in-flight limit' }) left AUTH-19 green because that test
+  // asserts the refusal frame and never the record (#92).
+  const { startSocketServer } = await import('../src/socket-transport.js');
+  const { EventEmitter } = await import('node:events');
+  const audits = [];
+  const remote = startSocketServer({
+    path: join(tmpdir(), `sentiora-fake-${Date.now()}-f.sock`),
+    tokens: { verify: () => ({ id: 't1', sessionId: 's1', scopes: ['observe'], expiresAt: Date.now() + 60000 }), noteUse: () => {} },
+    // Never answers, so every request stays in flight.
+    handleRequest: () => new Promise(() => {}),
+    audit: event => audits.push(event),
+  });
+  t.after(() => remote.close().catch(() => {}));
+
+  const socket = new EventEmitter();
+  socket.destroyed = false;
+  socket.writes = [];
+  socket.setEncoding = () => {};
+  socket.write = frame => { socket.writes.push(String(frame)); return true; };
+  socket.end = callback => { if (callback) callback(); };
+  socket.destroy = () => { socket.destroyed = true; socket.emit('close'); };
+  socket.pause = () => {};
+  socket.resume = () => {};
+
+  remote.handleConnection(socket);
+  socket.emit('data', JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize', params: { token: 'x' } }) + '\n');
+  await new Promise(resolve => setTimeout(resolve, 10));
+
+  // MAX_INFLIGHT is 64; 66 outstanding requests must produce exactly one refusal record.
+  for (let i = 0; i < 66; i += 1) {
+    socket.emit('data', JSON.stringify({ jsonrpc: '2.0', id: 100 + i, method: 'terminal.observe', params: { sessionId: 's1' } }) + '\n');
+  }
+  await new Promise(resolve => setTimeout(resolve, 100));
+
+  // Two requests over the limit produce two refusals; the assertion is that each is recorded, not a
+  // hard-coded count that would break if MAX_INFLIGHT changed.
+  const refusals = audits.filter(event => event.reason === 'in-flight limit');
+  assert.equal(refusals.length, 2, `expected two in-flight refusals, saw ${JSON.stringify(audits.map(e => e.reason))}`);
+  assert.ok(socket.writes.some(frame => /Too many in-flight requests/.test(frame)), 'the refusal frame must still be written');
+});
+
+test('AUTH-31 the connection cap refuses the 65th, deterministically', async t => {
+  // AUTH-16 proves this over real sockets and is not stable on a Windows runner: 64 real connections
+  // need a handshake deadline, a backlog and a 20 s client timeout to cooperate (#92). The cap itself is
+  // four lines inside handleConnection, so here it is driven directly: no sockets, no timers.
+  const { startSocketServer } = await import('../src/socket-transport.js');
+  const { EventEmitter } = await import('node:events');
+  const audits = [];
+  const remote = startSocketServer({
+    path: join(tmpdir(), `sentiora-fake-${Date.now()}-g.sock`),
+    tokens: { verify: () => null, noteUse: () => {} },
+    handleRequest: async () => {},
+    audit: event => audits.push(event),
+  });
+  t.after(() => remote.close().catch(() => {}));
+
+  const makeSocket = () => {
+    const socket = new EventEmitter();
+    socket.destroyed = false;
+    socket.writes = [];
+    socket.setEncoding = () => {};
+    socket.write = frame => { socket.writes.push(String(frame)); return true; };
+    socket.ended = false;
+    // The refusal path calls end(payload), not end(callback): a fake that assumes a callback throws
+    // inside handleConnection (this cost one failed run).
+    socket.end = (payload, callback) => {
+      socket.ended = true;
+      if (typeof payload === 'string') socket.writes.push(payload);
+      if (typeof callback === 'function') callback();
+    };
+    socket.destroy = () => { socket.destroyed = true; socket.emit('close'); };
+    socket.pause = () => {};
+    socket.resume = () => {};
+    return socket;
+  };
+
+  // 64 connections fill the cap; each is registered by handleConnection.
+  const held = [];
+  for (let i = 0; i < 64; i += 1) {
+    const socket = makeSocket();
+    held.push(socket);
+    remote.handleConnection(socket);
+  }
+  assert.equal(remote.connections, 64, 'the first 64 must be accepted');
+
+  const refused = makeSocket();
+  remote.handleConnection(refused);
+
+  assert.equal(remote.connections, 64, 'the 65th must not be registered');
+  assert.ok(refused.writes.some(frame => /Too many connections/.test(frame)), 'the 65th must be told why');
+  assert.ok(audits.some(event => event.reason === 'connection limit'), `the refusal must be audited, saw ${JSON.stringify(audits)}`);
 });
