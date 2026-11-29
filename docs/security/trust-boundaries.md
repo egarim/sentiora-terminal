@@ -18,8 +18,11 @@ The runtime is a **tool of its parent**, not a security boundary against it. Wha
 
 ## The transport
 
-The runtime speaks newline-delimited JSON-RPC on stdin/stdout and nothing else
-(`src/server.js`, `startStdioTransport`). There is no network listener to authenticate and no IPC
+The runtime speaks newline-delimited JSON-RPC on **stdio by default** (`src/server.js`,
+`startStdioTransport`). An **opt-in local endpoint** exists for callers that are not the parent:
+`--socket <path>`, a Unix socket or a Windows named pipe, never a network listener. It requires a
+token handshake and is bounded (line size, connections, in-flight requests, handshake deadline),
+and its scopes are enforced by the dispatcher. There is no network listener to authenticate and no IPC
 endpoint to discover. A remote transport replaces that assumption entirely, so it has its own
 threat model and design: [remote-transport-threat-model.md](remote-transport-threat-model.md)
 (design only, nothing in it is implemented yet).
@@ -32,7 +35,9 @@ Consequences worth stating:
 
 - Only the process holding the pipe can send requests. On a shared machine, an OS-level debugger
   could attach to the process; that is the operating system's boundary, not this one.
-- Nothing is authenticated, because there is nobody to authenticate to: the pipe is the identity.
+- On **stdio**, nothing is authenticated, because there is nobody to authenticate to: the pipe is the
+  identity. On the **socket**, every connection authenticates with a scoped, expiring token, and the
+  token -- not the caller's claim -- is the authority.
 - `initialize` reports `protocolVersion: 1` and advertises optional features (`stream`, `recording`,
   `mailbox`) so a client can feature-detect rather than probe.
 
