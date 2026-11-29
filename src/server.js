@@ -290,17 +290,46 @@ async function createSession(p){
 // deferred is required rather than defaulted: a create pushed into a throwaway
 // array is a session no caller can ever commit or roll back, which is precisely the
 // leak this file exists to prevent. Checked before anything is spawned.
-export async function dispatch(method,p,deferred){
+// What a delegated token may reach. The transport does not decide this: a verified token is an
+// authority in its own right, and the dispatcher is the one place that knows what a method needs
+// (#92, finding 1 -- the transport used to hold a duplicate table and then the dispatcher asked
+// for a different credential, which made every non-observe scope inert).
+// A refusal is -32001, the same code the socket transport used to produce, so a client sees one
+// answer whichever layer decided it.
+const unauthorized=message=>Object.assign(new Error(message),{code:-32001});
+const SCOPE_FOR_METHOD=Object.freeze({
+  'terminal.observe':'observe','terminal.wait':'observe','terminal.stream':'observe','terminal.list':'observe',
+  'terminal.type':'input','terminal.key':'input','terminal.resize':'input','terminal.close':'input',
+  'terminal.post':'mailbox','terminal.mailbox':'mailbox',
+  'terminal.recording':'record',
+});
+export async function dispatch(method,p,deferred,auth=null){
   if(!Array.isArray(deferred))throw Error('dispatch requires a deferred sink');
   if(closing)throw Error('Server shutting down');
+  // A delegated token may only reach the methods in the table above. This runs before create/list
+  // so a token cannot spawn a session or enumerate the host by asking for a method that predates
+  // the session lookup.
+  if(auth&&!Object.hasOwn(SCOPE_FOR_METHOD,method))throw unauthorized(`Method not available to a delegated token: ${method}`);
   // `stream` advertises the sequence-numbered read-only subscription added for
   // issue #27, so a client can feature-detect it instead of probing for an Unknown
   // method error. Additive: protocolVersion stays 1 because nothing existing
   // changed shape.
   if(method==='initialize')return {protocolVersion:1,platform:process.platform,arch:process.arch,conptyDll:conptyDllDefault,stream:1,recording:1,mailbox:1};
   if(method==='terminal.create'){const created=await createSession(p);deferred.push(created);return created.result;}
-  if(method==='terminal.list')return Promise.all([...sessions.values()].map(async s=>({...await s.observe(),parent:sessionParent.get(s.id)??null})));
+  if(method==='terminal.list')return Promise.all((auth?[sessions.get(auth.sessionId)].filter(Boolean):[...sessions.values()]).map(async s=>({...await s.observe(),parent:sessionParent.get(s.id)??null})));
+
   const s=sessions.get(p.sessionId);if(!s)throw Error('Unknown session');
+  // One token, one session, one scope. A token that could name another session would be a wider
+  // authority than it was granted, whatever its scopes say.
+  if(auth){
+    if(auth.sessionId!==s.id)throw unauthorized('Token is scoped to a different session');
+    const required=SCOPE_FOR_METHOD[method];
+    if(!auth.scopes.includes(required))throw unauthorized(`Insufficient scope: ${method} requires ${required}`);
+    // The token takes the owner's place for the methods its scope covers, and the session's own
+    // mailbox capability where the method needs a mailbox rather than a keyboard.
+    const mailboxCapability=mailboxes.get(s.id)?.capability;
+    p={...p,owner:s.owner,...(required==='mailbox'&&mailboxCapability?{capability:mailboxCapability}:{})};
+  }
   switch(method){
     case 'terminal.observe':return s.observe();
     case 'terminal.type':return s.input(p);
@@ -425,7 +454,7 @@ export function cancelRequest(id){
   cancel();
   return true;
 }
-export async function handleRequest(line,respond_=respond){
+export async function handleRequest(line,respond_=respond,auth=null){
   let req;const deferred=[];
   try{
     req=JSON.parse(line);
@@ -438,7 +467,7 @@ export async function handleRequest(line,respond_=respond){
     pendingRequests.set(req.id,cancel);
     let result;
     try{
-      const work=dispatch(req.method,req.params??{},deferred);
+      const work=dispatch(req.method,req.params??{},deferred,auth);
       // A cancelled request's dispatch may still settle later; without this its rejection would be
       // unhandled and take the host down with every session in it.
       work.catch(()=>{});
@@ -453,7 +482,10 @@ export async function handleRequest(line,respond_=respond){
   }catch(e){
     // Answer before tearing down: a rollback that stalls must not swallow the
     // client's error response.
-    const code=e?.code===CANCELLED?CANCELLED:-32000;
+    // A typed error keeps its code. Collapsing everything to -32000 made an authorization refusal
+    // indistinguishable from a crash, which is how the socket tests stayed green while the scopes
+    // were inert (#92).
+    const code=typeof e?.code==='number'?e.code:-32000;
     try{await respond_({jsonrpc:'2.0',id:req?.id??null,error:{code,message:e?.message??String(e)}});}catch{}
     // A cancelled create must not leave a session nobody was told about.
     await abandonAll(deferred);
