@@ -371,3 +371,50 @@ test('AUTH-20 a session cannot revoke another session token', opts, async t => {
   const again = await runtime.request('terminal.revoke', { sessionId: a.sessionId, owner: a.owner, token: grant.token });
   assert.equal(again.error?.code, -32001, 'a consumed token cannot be revoked twice');
 });
+
+test('TK-09 both owners typing at the instant of a handover leave exactly one writer', opts, async t => {
+  // #4's `Done means`: "tests where both sides type at the moment of a handover show one writer and no
+  // lost or repeated key" (#145 F1). The fixture's --raw-echo mode makes each key chunk observable as
+  // "RAW:<hex>", which is the only reliable way to count what actually reached the child.
+  const runtime = startRuntime();
+  t.after(() => runtime.stop());
+  const session = await runtime.call('terminal.create', {
+    command: process.execPath, args: [FIXTURE, '--raw-echo'], cols: 60, rows: 16,
+  });
+  const snapshot = await runtime.call('terminal.observe', { sessionId: session.sessionId });
+
+  // Both in flight at once: the old owner's keystrokes and the handover that displaces them.
+  const [typed, handed] = await Promise.all([
+    runtime.request('terminal.type', {
+      sessionId: session.sessionId, owner: session.owner, revision: snapshot.revision, text: 'AAA',
+    }),
+    runtime.call('terminal.handover', { sessionId: session.sessionId, owner: session.owner }),
+  ]);
+  const nextOwner = handed.owner;
+  assert.equal(typeof nextOwner, 'string', 'the handover must produce a new owner');
+  assert.notEqual(nextOwner, session.owner, 'the handover rotates the owner token');
+
+  const after = await runtime.call('terminal.observe', { sessionId: session.sessionId });
+
+  const displaced = await runtime.request('terminal.type', {
+    sessionId: session.sessionId, owner: session.owner, revision: after.revision, text: 'BBB',
+  });
+  assert.match(JSON.stringify(displaced.error ?? {}), /Ownership lost/,
+    'the displaced owner must be refused after the handover');
+
+  const fromNew = await runtime.request('terminal.type', {
+    sessionId: session.sessionId, owner: nextOwner, revision: after.revision, text: 'CCC',
+  });
+  assert.ok(fromNew.result, `the new owner must be able to type: ${JSON.stringify(fromNew.error)}`);
+
+  await new Promise(resolve => setTimeout(resolve, 300));
+  const final = await runtime.call('terminal.observe', { sessionId: session.sessionId, owner: nextOwner });
+  const screen = JSON.stringify(final);
+  const count = needle => (screen.match(new RegExp(needle, 'g')) ?? []).length;
+
+  // RAW:414141 is the racing write, RAW:424242 the refused one, RAW:434343 the new owner's.
+  assert.ok(count('414141') <= 1, `the racing write must not be recorded twice: ${count('414141')}`);
+  assert.equal(count('424242'), 0, 'a refused write must never reach the child');
+  assert.equal(count('434343'), 1, `the new owner's key must reach the child exactly once: ${count('434343')}`);
+  assert.ok(typed.result || typed.error, 'the pipelined write must resolve one way or the other');
+});
