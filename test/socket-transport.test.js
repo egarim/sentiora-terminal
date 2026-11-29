@@ -80,9 +80,13 @@ async function startRuntime({ socket } = {}) {
     return { id, done };
   }
 
+  // Raw line, for notifications the harness does not model ($/cancelRequest).
+  function send(line) { child.stdin.write(line + '\n'); }
+
   return {
     request,
     start,
+    send,
     stderr: () => stderr,
     async call(method, params, timeoutMs) {
       const response = await request(method, params, timeoutMs);
@@ -137,6 +141,19 @@ function connect(endpoint) {
       end() { socket.destroy(); },
     }));
   });
+}
+
+// A session emits its first output shortly after create, which wakes a wait. Read the revision
+// twice, one interval apart, and only trust it once it stops moving.
+async function settledRevision(runtime, sessionId) {
+  let last = -1;
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    const snapshot = await runtime.call('terminal.observe', { sessionId });
+    if (snapshot.revision === last) return last;
+    last = snapshot.revision;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  return last;
 }
 
 async function waitForEndpoint(endpoint, timeoutMs = 20000) {
@@ -390,5 +407,44 @@ test('AUTH-12 the session list is observation, and needs observe', async t => {
   assert.ok(Array.isArray(listed.result), `observe must be able to list: ${JSON.stringify(listed.error)}`);
   assert.deepEqual(listed.result.map(entry => entry.sessionId), [session.sessionId]);
 
+  await runtime.call('terminal.close', { sessionId: session.sessionId, owner: session.owner });
+});
+
+test('AUTH-13 two connections can use the same request id without interfering', async t => {
+  const endpoint = endpointPath();
+  const runtime = await startRuntime({ socket: endpoint });
+  t.after(async () => { await runtime.stop(); await cleanupEndpoint(endpoint); });
+  await waitForEndpoint(endpoint);
+  const session = await runtime.create();
+  const grant = await runtime.call('terminal.grant', {
+    sessionId: session.sessionId, owner: session.owner, scopes: ['observe'], ttlMs: 60000,
+  });
+
+  // `terminal.wait` blocks when the given revision is the current one, so both sides use it.
+  const revision = await settledRevision(runtime, session.sessionId);
+
+  // Both connections pick the same id: the space is client-chosen, so this is legitimate.
+  const parentWait = runtime.start('terminal.wait', {
+    sessionId: session.sessionId, afterRevision: revision, timeoutMs: 4000,
+  });
+
+  const client = await connect(endpoint);
+  t.after(() => client.end());
+  client.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { token: grant.token } });
+  await client.next();
+  client.send({
+    jsonrpc: '2.0', id: parentWait.id, method: 'terminal.wait',
+    params: { sessionId: session.sessionId, afterRevision: revision, timeoutMs: 4000 },
+  });
+
+  // The parent cancels its own id. Before the namespace fix this aborted the socket's request instead,
+  // and the parent's own wait ran to its full timeout (#95, finding 4).
+  runtime.send(JSON.stringify({ jsonrpc: '2.0', method: '$/cancelRequest', params: { id: parentWait.id } }));
+
+  const parent = await parentWait.done;
+  assert.equal(parent.error?.code, -32800, `the parent's own request must be the one cancelled: ${JSON.stringify(parent.result ?? parent.error)}`);
+
+  const socketAnswer = await client.next();
+  assert.ok(socketAnswer.result, `the socket's request must not be affected by the parent's cancel: ${JSON.stringify(socketAnswer.error)}`);
   await runtime.call('terminal.close', { sessionId: session.sessionId, owner: session.owner });
 });

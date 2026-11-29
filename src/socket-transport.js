@@ -9,6 +9,7 @@
 // named pipe). Confidentiality and peer authentication belong to the operator's tunnel, not to a
 // hand-rolled TLS stack inside a terminal runtime.
 import net from 'node:net';
+import { randomUUID } from 'node:crypto';
 import { existsSync, unlinkSync } from 'node:fs';
 
 const unauthorized = message => Object.assign(new Error(message), { code: -32001 });
@@ -38,6 +39,10 @@ export function startSocketServer({ path, tokens, handleRequest, audit = () => {
 
     let grant = null;
     let rawToken = null;
+    // This connection's own request-id namespace (#95, finding 4): ids are client-chosen, so two
+    // connections using the same number must not share an entry in the cancellation table.
+    const scope = `sock-${randomUUID()}`;
+
     let buffer = '';
     const send = payload => {
       if (socket.destroyed) return false;
@@ -137,7 +142,7 @@ export function startSocketServer({ path, tokens, handleRequest, audit = () => {
           return send({ ...payload, result: only });
         }
         return send(payload);
-      }, grant);
+      }, grant, scope);
     };
   });
 

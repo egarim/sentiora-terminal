@@ -469,25 +469,29 @@ export function respond(payload){
 // -32800 is LSP's "Request cancelled"; keeping the number means a client that already understands
 // LSP cancellation understands this one.
 const CANCELLED=-32800;
-const pendingRequests=new Map(); // id -> cancel()
+// Keyed by scope + id, not by id alone (#95, finding 4). A request id is chosen by the client, and
+// the socket and the parent used to share one namespace: a socket request that reused a pending
+// stdio id overwrote the parent's cancel entry, so the parent's own $/cancelRequest aborted the
+// socket's request instead -- cross-principal interference in both directions.
+const pendingRequests=new Map(); // `scope:id` -> cancel()
 /** Cancels an in-flight request, answering false when the id is not pending (a no-op, not an error). */
-export function cancelRequest(id){
-  const cancel=pendingRequests.get(id);
+export function cancelRequest(id,scope='stdio'){
+  const cancel=pendingRequests.get(`${scope}:${id}`);
   if(!cancel)return false;
   cancel();
   return true;
 }
-export async function handleRequest(line,respond_=respond,auth=null){
+export async function handleRequest(line,respond_=respond,auth=null,scope='stdio'){
   let req;const deferred=[];
   try{
     req=JSON.parse(line);
     // A notification has no id and is never answered. Cancellation is the one this runtime
     // understands; anything else is ignored rather than answered, which would corrupt ids.
-    if(req?.method==='$/cancelRequest'){cancelRequest(req.params?.id);return;}
+    if(req?.method==='$/cancelRequest'){cancelRequest(req.params?.id,scope);return;}
     if(req.jsonrpc!=='2.0'||typeof req.method!=='string'||!Object.hasOwn(req,'id'))throw Error('Invalid request');
     let cancel;
     const cancelled=new Promise((_,reject)=>{cancel=()=>reject(Object.assign(new Error('Request cancelled'),{code:CANCELLED}));});
-    pendingRequests.set(req.id,cancel);
+    pendingRequests.set(`${scope}:${req.id}`,cancel);
     let result;
     try{
       const work=dispatch(req.method,req.params??{},deferred,auth);
@@ -496,7 +500,7 @@ export async function handleRequest(line,respond_=respond,auth=null){
       work.catch(()=>{});
       result=await Promise.race([work,cancelled]);
     }finally{
-      pendingRequests.delete(req.id);
+      pendingRequests.delete(`${scope}:${req.id}`);
     }
     // The confirmed response is the acknowledgement. A create that could not be
     // acknowledged must not become visible in the registry.
