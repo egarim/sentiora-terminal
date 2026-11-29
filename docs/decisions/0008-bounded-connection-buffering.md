@@ -59,3 +59,20 @@ Not a longer sleep. The test must **drive the timing**: a fake socket whose `wri
 on demand, so the budget is crossed at a known moment and the destruction is observed synchronously.
 That is the same class of fix the review demanded for `C06` (barriers, not hoping the scheduler
 cooperates), and it is a harness change rather than a test tweak.
+
+## Harness design, for the implementation
+
+The previous attempt failed on observation, not on the bound. The shape that makes it deterministic:
+
+1. **Inject the socket.** `createServer` currently builds a handler that closes over a real
+   `net.Socket`. Extract the per-connection logic into `handleConnection(socket, context)` and have the
+   server call it with a real socket. Tests call the same function with a fake.
+2. **The fake controls `write()`** — returning `false` on a chosen call and recording every frame — and
+   records `destroy()` synchronously. Then "the budget was exceeded and the connection was cut" is an
+   assertion about a return value, not about an event that may or may not arrive.
+3. **The audit sink is already injectable** (`startSocketServer` takes `audit`), so the `not reading`
+   record is asserted from the same call.
+
+This is the same fix the review demanded for `C06` in custodia: force the interleaving instead of
+hoping the scheduler produces it, and keep the live-socket test as complementary evidence rather than
+as the gate.
