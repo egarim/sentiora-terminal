@@ -331,3 +331,22 @@ test('AUTH-10 a socket token cannot cancel the parent request stream', opts, asy
   const revoked = await runtime.call('terminal.revoke', { sessionId: session.sessionId, owner: session.owner, token: grant.token });
   assert.deepEqual(revoked, { revoked: 1 });
 });
+
+test('AUTH-20 a session cannot revoke another session token', opts, async t => {
+  const runtime = startRuntime();
+  t.after(() => runtime.stop());
+  const a = await runtime.create();
+  const b = await runtime.create();
+  const grant = await runtime.call('terminal.grant', { sessionId: a.sessionId, owner: a.owner, scopes: ['observe'], ttlMs: 60000 });
+
+  // #103: the owner of B could revoke A's token if it knew it.
+  const cross = await runtime.request('terminal.revoke', { sessionId: b.sessionId, owner: b.owner, token: grant.token });
+  assert.equal(cross.error?.code, -32001, `cross-session revoke must be refused: ${JSON.stringify(cross.result ?? cross.error)}`);
+  assert.match(cross.error.message, /scoped to a different session/);
+
+  // The token is still usable, and its own session can revoke it.
+  const revoked = await runtime.call('terminal.revoke', { sessionId: a.sessionId, owner: a.owner, token: grant.token });
+  assert.deepEqual(revoked, { revoked: 1 });
+  const again = await runtime.request('terminal.revoke', { sessionId: a.sessionId, owner: a.owner, token: grant.token });
+  assert.equal(again.error?.code, -32001, 'a consumed token cannot be revoked twice');
+});
