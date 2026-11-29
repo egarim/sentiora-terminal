@@ -88,7 +88,9 @@ export function startSocketServer({ path, tokens, handleRequest, audit = () => {
         const frame = `${JSON.stringify(payload)}\n`;
         if (!socket.write(frame)) {
           // The kernel has not taken it, so these bytes are ours until `drain` says otherwise.
-          unacknowledged += frame.length;
+          // Bytes, not UTF-16 code units: `frame.length` undercounts non-ASCII payloads by up to ~3x
+          // (verifier, #92). The budget is on the wire, so it is measured on the wire.
+          unacknowledged += Buffer.byteLength(frame, 'utf8');
           if (unacknowledged > bufferedBudget()) {
             audit({ event: 'socket.rejected', reason: 'not reading', bytes: unacknowledged });
             socket.destroy();
