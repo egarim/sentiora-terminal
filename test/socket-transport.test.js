@@ -550,3 +550,37 @@ test('AUTH-17 a delegated post is attributed to the delegate, not the host', asy
   assert.match(JSON.stringify(drained), /delegate:reviewer/, `the post must be attributed: ${JSON.stringify(drained)}`);
   await runtime.call('terminal.close', { sessionId: session.sessionId, owner: session.owner });
 });
+
+test('AUTH-18 revoking a token aborts a wait that is already blocked', async t => {
+  const endpoint = endpointPath();
+  const runtime = await startRuntime({ socket: endpoint });
+  t.after(async () => { await runtime.stop(); await cleanupEndpoint(endpoint); });
+  await waitForEndpoint(endpoint);
+  const session = await runtime.create();
+  const grant = await runtime.call('terminal.grant', {
+    sessionId: session.sessionId, owner: session.owner, scopes: ['observe'], ttlMs: 60000,
+  });
+  const revision = await settledRevision(runtime, session.sessionId);
+
+  const client = await connect(endpoint);
+  t.after(() => client.end());
+  client.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { token: grant.token } });
+  await client.next();
+
+  client.send({
+    jsonrpc: '2.0', id: 2, method: 'terminal.wait',
+    params: { sessionId: session.sessionId, afterRevision: revision, timeoutMs: 10000 },
+  });
+  await new Promise(resolve => setTimeout(resolve, 300));
+
+  const started = Date.now();
+  await runtime.call('terminal.revoke', { sessionId: session.sessionId, owner: session.owner, token: grant.token });
+  const answer = await client.next(15000);
+  const elapsed = Date.now() - started;
+
+  // #90 finding 7: the wait used to ignore the revocation and run to its own timeout.
+  assert.equal(answer.error?.code, -32001, `expected a revocation refusal, got ${JSON.stringify(answer.result ?? answer.error)}`);
+  assert.match(answer.error.message, /revoked/i);
+  assert.ok(elapsed < 5000, `a revoked wait must not run out its timeout (took ${elapsed}ms)`);
+  await runtime.call('terminal.close', { sessionId: session.sessionId, owner: session.owner });
+});

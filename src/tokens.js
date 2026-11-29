@@ -21,12 +21,17 @@ const hashOf = token => createHash('sha256').update(String(token)).digest('hex')
 export class TokenStore {
   #byHash = new Map();
   #audit;
+  #onRevoke;
   #ttlMs;
   #maxTtlMs;
   #counter = 0;
 
-  constructor({ audit = () => {}, ttlMs = DEFAULT_TTL_MS, maxTtlMs = MAX_TTL_MS } = {}) {
+  constructor({ audit = () => {}, onRevoke = () => {}, ttlMs = DEFAULT_TTL_MS, maxTtlMs = MAX_TTL_MS } = {}) {
     this.#audit = audit;
+    // Called whenever a grant stops being valid, so a request that is already blocked on it can
+    // stop waiting (#90, finding 7). A revocation that only affects the next request leaves the
+    // current one running for as long as it takes.
+    this.#onRevoke = onRevoke;
     this.#ttlMs = ttlMs;
     this.#maxTtlMs = maxTtlMs;
   }
@@ -62,6 +67,7 @@ export class TokenStore {
     if (entry.expiresAt <= Date.now()) {
       this.#byHash.delete(key);
       this.#audit({ event: 'token.expire', tokenId: entry.id, sessionId: entry.sessionId });
+      this.#onRevoke(entry);
       return null;
     }
     return { ...entry, scopes: [...entry.scopes] };
@@ -81,6 +87,7 @@ export class TokenStore {
     if (!entry) throw Error('Unknown token');
     this.#byHash.delete(key);
     this.#audit({ event: 'token.revoke', tokenId: entry.id, sessionId: entry.sessionId });
+    this.#onRevoke(entry);
     return true;
   }
 
@@ -91,6 +98,7 @@ export class TokenStore {
       if (entry.sessionId !== sessionId) continue;
       this.#byHash.delete(key);
       this.#audit({ event: 'token.revoke', tokenId: entry.id, sessionId, reason: 'session' });
+      this.#onRevoke(entry);
       revoked += 1;
     }
     return revoked;
@@ -101,6 +109,7 @@ export class TokenStore {
     for (const [key, entry] of this.#byHash) {
       this.#byHash.delete(key);
       this.#audit({ event: 'token.revoke', tokenId: entry.id, sessionId: entry.sessionId, reason });
+      this.#onRevoke(entry);
       revoked += 1;
     }
     return revoked;
