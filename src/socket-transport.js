@@ -138,9 +138,17 @@ export function startSocketServer({ path, tokens, handleRequest, audit = () => {
         send({ jsonrpc: '2.0', id: request?.id ?? null, error: { code: -32000, message: 'Invalid request' } });
         return;
       }
-      // Cancellation is not a data path: it can only abandon an id this connection already sent.
+      // Cancellation is refused over the socket. `pendingRequests` is a single global map keyed by a
+      // client-chosen id, so a socket token could cancel the parent's in-flight terminal.wait and
+      // the bridge would read that as a lost backend (#90, probe 7b). Narrowing is safe; namespacing
+      // ids per connection is the follow-up.
       if (method === '$/cancelRequest') {
-        await handleRequest(line, async payload => send(payload));
+        send({
+          jsonrpc: '2.0',
+          id: request?.id ?? null,
+          error: { code: -32001, message: 'Cancellation is not available over the socket transport' },
+        });
+        tokens.noteUse(grant.id, grant.sessionId, method, 'refused');
         return;
       }
 

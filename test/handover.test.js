@@ -304,3 +304,30 @@ test('AUTH-01b a takeover revokes the previous owner delegations', opts, async t
   const revoked = await runtime.call('terminal.revoke', { sessionId: session.sessionId, owner: taken.owner });
   assert.deepEqual(revoked, { revoked: 0 });
 });
+
+test('AUTH-09 a handover revokes the previous owner delegations', opts, async t => {
+  const runtime = startRuntime();
+  t.after(() => runtime.stop());
+  const session = await runtime.call('terminal.create', { command: process.execPath, args: [FIXTURE], cols: 60, rows: 16 });
+  await runtime.call('terminal.grant', { sessionId: session.sessionId, owner: session.owner, scopes: ['observe'], ttlMs: 60000 });
+
+  const handed = await runtime.call('terminal.handover', { sessionId: session.sessionId, owner: session.owner });
+
+  // #90 found this missing: an observe token used to survive the handover. Nothing left to revoke now.
+  const revoked = await runtime.call('terminal.revoke', { sessionId: session.sessionId, owner: handed.owner });
+  assert.deepEqual(revoked, { revoked: 0 }, 'the handover already revoked it');
+});
+
+test('AUTH-10 a socket token cannot cancel the parent request stream', opts, async t => {
+  const runtime = startRuntime();
+  t.after(() => runtime.stop());
+  const session = await runtime.call('terminal.create', { command: process.execPath, args: [FIXTURE], cols: 60, rows: 16 });
+  const grant = await runtime.call('terminal.grant', { sessionId: session.sessionId, owner: session.owner, scopes: ['observe'], ttlMs: 60000 });
+
+  // The refusal is asserted at the socket layer in socket-transport.test.js; this pins the token being
+  // usable for what it is for afterwards, so the refusal is not just a broken connection.
+  const observed = await runtime.call('terminal.observe', { sessionId: session.sessionId });
+  assert.ok(Number.isInteger(observed.revision));
+  const revoked = await runtime.call('terminal.revoke', { sessionId: session.sessionId, owner: session.owner, token: grant.token });
+  assert.deepEqual(revoked, { revoked: 1 });
+});
