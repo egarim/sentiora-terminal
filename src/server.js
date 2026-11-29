@@ -100,7 +100,12 @@ const mailboxes=new Map();
 // Scoped authorisations for callers that are not the owner (#4). Revoked by close, takeover and
 // handover, and by shutdown, so a scope cannot outlive the session it was minted for.
 let remoteServer=null;   // the opt-in socket transport, when --socket was given
-const tokens=new TokenStore({audit:event=>{try{process.stderr.write('AUDIT '+JSON.stringify(event)+'\n');}catch{}}});
+const tokenAborts=new Map(); // token id -> Set<AbortController> of requests blocked on it
+const tokens=new TokenStore({audit:event=>{try{process.stderr.write('AUDIT '+JSON.stringify(event)+'\n');}catch{}},onRevoke:entry=>{
+  // Anything already blocked on this token stops now, rather than at its own timeout.
+  for(const controller of tokenAborts.get(entry.id)??[])controller.abort();
+  tokenAborts.delete(entry.id);
+}});
 // Parent/child edges (issue #35). One capability per edge, accepted at either end and
 // nowhere else -- which is what makes "no sibling-to-sibling, no broadcast" structural
 // rather than a policy someone could forget: a sibling never holds the edge's capability.
@@ -340,7 +345,21 @@ export async function dispatch(method,p,deferred,auth=null){
     case 'terminal.observe':return s.observe();
     case 'terminal.type':return s.input(p);
     case 'terminal.key':if(!Object.hasOwn(keys,p.key))throw Error('Unknown key');return s.input({...p,text:keys[p.key]});
-    case 'terminal.wait':return s.wait(p.afterRevision,p.timeoutMs);
+    case 'terminal.wait':{
+    const work=s.wait(p.afterRevision,p.timeoutMs);
+    if(!auth)return work;
+    // A delegated wait is raced against its token's revocation: the answer to "may I still wait"
+    // is no the moment the grant goes away.
+    work.catch(()=>{});
+    const controller=new AbortController();
+    const set=tokenAborts.get(auth.id)??new Set();
+    set.add(controller);tokenAborts.set(auth.id,set);
+    const revoked=new Promise((_,reject)=>{
+      controller.signal.addEventListener('abort',()=>reject(unauthorized('Token revoked')),{once:true});
+    });
+    try{return await Promise.race([work,revoked]);}
+    finally{set.delete(controller);if(!set.size)tokenAborts.delete(auth.id);}
+  }
     // Read-only, so ungated exactly like observe and wait: a watcher does not hold
     // the owner token and must not need one. It receives events with input filtered
     // out at the source, so there is no path from here to keystrokes either.
