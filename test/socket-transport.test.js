@@ -522,3 +522,31 @@ test('AUTH-16 the connection count is bounded', async t => {
   assert.match(answer.error.message, /Too many connections/);
   refused.end();
 });
+
+test('AUTH-17 a delegated post is attributed to the delegate, not the host', async t => {
+  const endpoint = endpointPath();
+  const runtime = await startRuntime({ socket: endpoint });
+  t.after(async () => { await runtime.stop(); await cleanupEndpoint(endpoint); });
+  await waitForEndpoint(endpoint);
+  const session = await runtime.create();
+
+  // A label is a description, not a secret: it lets the mailbox and the audit name who posted.
+  const grant = await runtime.call('terminal.grant', {
+    sessionId: session.sessionId, owner: session.owner, scopes: ['mailbox'], ttlMs: 60000, label: 'reviewer',
+  });
+
+  const client = await connect(endpoint);
+  t.after(() => client.end());
+  client.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { token: grant.token } });
+  await client.next();
+  client.send({ jsonrpc: '2.0', id: 2, method: 'terminal.post', params: { sessionId: session.sessionId, payload: { note: 'hello' } } });
+  const posted = await client.next();
+  assert.ok(posted.result, `a mailbox token must be able to post: ${JSON.stringify(posted.error)}`);
+
+  const drained = await runtime.call('terminal.mailbox', {
+    sessionId: session.sessionId, capability: session.mailbox, afterSequence: 0, timeoutMs: 1000,
+  });
+  // Before the fix this was `from: null` -- indistinguishable from the bridge's own post.
+  assert.match(JSON.stringify(drained), /delegate:reviewer/, `the post must be attributed: ${JSON.stringify(drained)}`);
+  await runtime.call('terminal.close', { sessionId: session.sessionId, owner: session.owner });
+});

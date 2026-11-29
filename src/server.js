@@ -347,7 +347,9 @@ export async function dispatch(method,p,deferred,auth=null){
     case 'terminal.stream':return s.stream(p.afterSequence,p.timeoutMs);
     // Messaging, not input: mailboxFor() checks a capability minted for messages alone, so
     // neither case can reach s.input() and neither returns the owner token.
-    case 'terminal.post':return mailboxPost(mailboxFor(p),p.payload,senderFor(p.sessionId,p.capability));
+    // A delegated post is attributed to the delegate, not to the host (#95, finding 5): `from: null`
+  // made a token's message indistinguishable from the bridge's own.
+  case 'terminal.post':return mailboxPost(mailboxFor(p),p.payload,auth?`delegate:${auth.label??auth.id}`:senderFor(p.sessionId,p.capability));
     case 'terminal.mailbox':return mailboxWait(mailboxFor(p),p.afterSequence,p.timeoutMs);
     // Gated, unlike the stream: a recording can contain what was typed, which is
     // precisely what may hold a secret.
@@ -365,7 +367,7 @@ export async function dispatch(method,p,deferred,auth=null){
     // Only the owner may grant, so a token cannot be escalated into existence by a stranger.
     case 'terminal.grant':{
       if(p.owner!==s.owner)throw s.ownershipError(p.owner,'Ownership required');
-      return tokens.grant({sessionId:s.id,scopes:p.scopes,ttlMs:p.ttlMs});
+      return tokens.grant({sessionId:s.id,scopes:p.scopes,ttlMs:p.ttlMs,label:p.label});
     }
     // Revoking is the owner's act too: a token is an authority they delegated.
     case 'terminal.revoke':{
