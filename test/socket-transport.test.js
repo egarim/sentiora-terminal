@@ -911,3 +911,30 @@ test('AUTH-28b a drain resets the budget instead of accumulating forever', async
   assert.equal(socket.destroyed, false, 'a client that drains must not be cut off');
   assert.equal(audits.filter(event => event.reason === 'not reading').length, 0);
 });
+
+test('AUTH-29 the refusal frame reaches the client before the close', async t => {
+  // The property #121 fixed and #131 stopped watching: `destroy()` discards queued writes, so a client
+  // can be closed on without being told why. Awaiting a frame mid-stream raced the close (four times on
+  // macos-latest); accumulating everything until close does not race anything (#92).
+  const endpoint = endpointPath();
+  const runtime = await startRuntime({ socket: endpoint });
+  t.after(async () => { await runtime.stop(); await cleanupEndpoint(endpoint); });
+  await waitForEndpoint(endpoint);
+
+  const received = [];
+  const socket = await new Promise((resolve, reject) => {
+    const s = net.connect(endpoint);
+    s.setEncoding('utf8');
+    s.on('data', chunk => received.push(chunk));
+    s.on('connect', () => resolve(s));
+    s.on('error', reject);
+  });
+  const closed = new Promise(resolve => socket.on('close', resolve));
+
+  socket.write('x'.repeat(2 * 1024 * 1024));
+  await closed;
+
+  const delivered = received.join('');
+  assert.match(delivered, /Request line too long/,
+    `the client must be told why it was closed; received ${delivered.length} bytes: ${JSON.stringify(delivered.slice(0, 120))}`);
+});
