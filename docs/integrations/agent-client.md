@@ -136,6 +136,18 @@ What the connection may then do is exactly its scopes, for exactly its session:
 Refused over the socket whatever the scopes: `terminal.create`, `terminal.grant`, `terminal.revoke`,
 `terminal.takeover`, `terminal.handover`. Those move authority, and they stay on the trusted side.
 
+**Known limitation, found by independent review (#90):** only the `observe` scope is enforced end to
+end so far. An `input`, `record` or `mailbox` token is issued and scope-checked, but the dispatcher
+still asks for the owner or mailbox capability, so those scopes cannot yet act. Granting them is
+therefore not a grant of authority today; the wiring is tracked in issue #91. Do not rely on a
+non-observe scope until that issue closes.
+
+**Known limitation, found by independent review (#90):** only the `observe` scope is enforced end to
+end so far. An `input`, `record` or `mailbox` token is issued and scope-checked, but the dispatcher
+still asks for the owner or mailbox capability, so those scopes cannot yet act. Granting them is not a
+grant of authority today; the wiring is tracked in issue #91. Do not rely on a non-observe scope until
+that issue closes.
+
 Revocation reaches an open connection: `terminal.revoke`, `terminal.close`, a takeover or a handover
 makes the next request on that socket fail with `-32001` and the connection is dropped.
 
