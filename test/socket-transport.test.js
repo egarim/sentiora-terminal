@@ -1080,3 +1080,38 @@ test('AUTH-31 the connection cap refuses the 65th, deterministically', async t =
   assert.ok(refused.writes.some(frame => /Too many connections/.test(frame)), 'the 65th must be told why');
   assert.ok(audits.some(event => event.reason === 'connection limit'), `the refusal must be audited, saw ${JSON.stringify(audits)}`);
 });
+
+test('AUTH-32 an unknown token is audited', async t => {
+  // One of the audit lines the verifier listed as carrying no test (#92). Asserted from the injected
+  // sink, so it is a call that either happened or did not.
+  const { startSocketServer } = await import('../src/socket-transport.js');
+  const { EventEmitter } = await import('node:events');
+  const audits = [];
+  const remote = startSocketServer({
+    path: join(tmpdir(), `sentiora-fake-${Date.now()}-h.sock`),
+    tokens: { verify: () => null, noteUse: () => {} },
+    handleRequest: async () => {},
+    audit: event => audits.push(event),
+  });
+  t.after(() => remote.close().catch(() => {}));
+
+  const socket = new EventEmitter();
+  socket.destroyed = false;
+  socket.writes = [];
+  socket.setEncoding = () => {};
+  socket.write = frame => { socket.writes.push(String(frame)); return true; };
+  socket.end = (payload, callback) => {
+    if (typeof payload === 'string') socket.writes.push(payload);
+    if (typeof callback === 'function') callback();
+  };
+  socket.destroy = () => { socket.destroyed = true; socket.emit('close'); };
+  socket.pause = () => {};
+  socket.resume = () => {};
+
+  remote.handleConnection(socket);
+  socket.emit('data', JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { token: 'not-a-token' } }) + '\n');
+  await new Promise(resolve => setTimeout(resolve, 50));
+
+  assert.ok(socket.writes.some(frame => /Invalid token|-32001/.test(frame)), 'the client must be told the token is bad');
+  assert.ok(audits.some(event => event.reason === 'unknown token'), `the refusal must be audited, saw ${JSON.stringify(audits)}`);
+});
