@@ -11,7 +11,7 @@ quietly widening the boundary.
 | **The parent process** (whatever spawned the runtime) | **trusted** | It owns the pipe. A parent that wants to spawn shells can do so directly; nothing here defends against it. |
 | **The model / agent** behind an MCP client | **not trusted with capabilities** | It decides what to run, but must not hold the token that lets it type into a session it was only handed to watch. |
 | **The programs run in a session** | **not trusted** | They may print secrets, escape sequences, or try to confuse the parser. |
-| **Other local processes** | **cannot reach it** | stdio by default, plus an opt-in **local** socket or named pipe (`--socket`); never a network listener.
+| **Other local processes** | **cannot reach it without a token** | stdio by default, plus an opt-in **local** socket or named pipe (`--socket`); never a network listener.
 
 The runtime is a **tool of its parent**, not a security boundary against it. What it defends is the
 *inside* of the protocol — the model, the child, and the capabilities it hands out.
@@ -22,8 +22,8 @@ The runtime speaks newline-delimited JSON-RPC on **stdio by default** (`src/serv
 `startStdioTransport`). An **opt-in local endpoint** exists for callers that are not the parent:
 `--socket <path>`, a Unix socket or a Windows named pipe, never a network listener. It requires a
 token handshake and is bounded (line size, connections, in-flight requests, handshake deadline),
-and its scopes are enforced by the dispatcher. There is no network listener to authenticate and no IPC
-endpoint to discover. A remote transport replaces that assumption entirely, so it has its own
+and its scopes are enforced by the dispatcher. There is no network listener, and the only IPC endpoint is opt-in and requires a token handshake;
+A remote transport replaces that assumption entirely, so it has its own
 threat model and design: [remote-transport-threat-model.md](remote-transport-threat-model.md)
 (design only, nothing in it is implemented yet).
 Preemptive takeover is designed separately, in [takeover-design.md](takeover-design.md).
@@ -33,7 +33,7 @@ security design rather than reusing this one.
 
 Consequences worth stating:
 
-- Only the process holding the pipe can send requests. On a shared machine, an OS-level debugger
+- Only the process holding the pipe -- or a socket client presenting a scoped token -- can send requests. On a shared machine, an OS-level debugger
   could attach to the process; that is the operating system's boundary, not this one.
 - On **stdio**, nothing is authenticated, because there is nobody to authenticate to: the pipe is the
   identity. On the **socket**, every connection authenticates with a scoped, expiring token, and the
