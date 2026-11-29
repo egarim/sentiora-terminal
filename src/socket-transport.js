@@ -12,6 +12,12 @@ import net from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { existsSync, unlinkSync } from 'node:fs';
 
+// Bounds that #90 F6 measured the absence of: a 64 MiB line without a newline grew RSS by 327 MiB,
+// 400 unauthenticated connections were held open, and one observe token kept 10,000 waits in flight.
+// These are deliberately generous for a legitimate client and finite for everything else.
+const MAX_LINE_BYTES = 1 << 20;      // 1 MiB: a JSON-RPC request line, not a file upload
+const MAX_CONNECTIONS = 64;          // one host, one operator, a handful of clients
+const MAX_INFLIGHT = 64;             // per connection; a pipeline deeper than this is a loop
 const unauthorized = message => Object.assign(new Error(message), { code: -32001 });
 
 /**
@@ -32,6 +38,13 @@ export function startSocketServer({ path, tokens, handleRequest, audit = () => {
 
   const sockets = new Set();
   const server = net.createServer(socket => {
+    if (sockets.size >= MAX_CONNECTIONS) {
+      // Refused before the handshake: an unauthenticated connection is the cheapest thing to
+      // create and the most expensive to keep.
+      socket.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Too many connections' } }) + '\n');
+      audit({ event: 'socket.rejected', reason: 'connection limit' });
+      return;
+    }
     sockets.add(socket);
     socket.on('close', () => sockets.delete(socket));
     socket.on('error', () => { /* a client that vanishes is not the host's problem */ });
@@ -42,6 +55,7 @@ export function startSocketServer({ path, tokens, handleRequest, audit = () => {
     // This connection's own request-id namespace (#95, finding 4): ids are client-chosen, so two
     // connections using the same number must not share an entry in the cancellation table.
     const scope = `sock-${randomUUID()}`;
+    let inflight = 0;
 
     let buffer = '';
     const send = payload => {
@@ -51,12 +65,21 @@ export function startSocketServer({ path, tokens, handleRequest, audit = () => {
 
     socket.on('data', chunk => {
       buffer += chunk;
+      if (buffer.length > MAX_LINE_BYTES) {
+        send({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Request line too long' } });
+        audit({ event: 'socket.rejected', reason: 'line too long', bytes: buffer.length });
+        socket.end();
+        return;
+      }
       let index;
       while ((index = buffer.indexOf('\n')) !== -1) {
         const line = buffer.slice(0, index).trim();
         buffer = buffer.slice(index + 1);
         if (!line) continue;
-        void handleLine(line).catch(() => send({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Internal error' } }));
+        inflight += 1;
+        void handleLine(line)
+          .catch(() => send({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Internal error' } }))
+          .finally(() => { inflight -= 1; });
       }
     });
 
@@ -99,6 +122,11 @@ export function startSocketServer({ path, tokens, handleRequest, audit = () => {
       }
 
       // ---- authorized requests ---------------------------------------------------------------
+      if (inflight > MAX_INFLIGHT) {
+        // A pipeline this deep is a loop or an attack, not a client waiting for answers.
+        send({ jsonrpc: '2.0', id: request?.id ?? null, error: { code: -32001, message: 'Too many in-flight requests' } });
+        return;
+      }
       // Re-verified per request, not just at the handshake: a token revoked while a connection is
       // open (close, takeover, handover, explicit revoke) must stop working immediately. Checking
       // only at connect time would leave every live socket holding a capability the host believes
