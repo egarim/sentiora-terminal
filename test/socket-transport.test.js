@@ -535,7 +535,8 @@ test('AUTH-16 the connection count is bounded', async t => {
   // every one of these is unauthenticated.
   for (let i = 0; i < 64; i += 1) opened.push(await connect(endpoint));
   const refused = await connect(endpoint);
-  const answer = await refused.next(20000);
+  // 64 outstanding handshakes on a loaded runner can exceed 20 s; the cap, not the clock, is under test here.
+  const answer = await refused.next(60000);
   assert.equal(answer.error.code, -32001);
   assert.match(answer.error.message, /Too many connections/);
   refused.end();
@@ -1026,4 +1027,56 @@ test('AUTH-30 the in-flight limit is audited, not only refused', async t => {
   const refusals = audits.filter(event => event.reason === 'in-flight limit');
   assert.equal(refusals.length, 2, `expected two in-flight refusals, saw ${JSON.stringify(audits.map(e => e.reason))}`);
   assert.ok(socket.writes.some(frame => /Too many in-flight requests/.test(frame)), 'the refusal frame must still be written');
+});
+
+test('AUTH-31 the connection cap refuses the 65th, deterministically', async t => {
+  // AUTH-16 proves this over real sockets and is not stable on a Windows runner: 64 real connections
+  // need a handshake deadline, a backlog and a 20 s client timeout to cooperate (#92). The cap itself is
+  // four lines inside handleConnection, so here it is driven directly: no sockets, no timers.
+  const { startSocketServer } = await import('../src/socket-transport.js');
+  const { EventEmitter } = await import('node:events');
+  const audits = [];
+  const remote = startSocketServer({
+    path: join(tmpdir(), `sentiora-fake-${Date.now()}-g.sock`),
+    tokens: { verify: () => null, noteUse: () => {} },
+    handleRequest: async () => {},
+    audit: event => audits.push(event),
+  });
+  t.after(() => remote.close().catch(() => {}));
+
+  const makeSocket = () => {
+    const socket = new EventEmitter();
+    socket.destroyed = false;
+    socket.writes = [];
+    socket.setEncoding = () => {};
+    socket.write = frame => { socket.writes.push(String(frame)); return true; };
+    socket.ended = false;
+    // The refusal path calls end(payload), not end(callback): a fake that assumes a callback throws
+    // inside handleConnection (this cost one failed run).
+    socket.end = (payload, callback) => {
+      socket.ended = true;
+      if (typeof payload === 'string') socket.writes.push(payload);
+      if (typeof callback === 'function') callback();
+    };
+    socket.destroy = () => { socket.destroyed = true; socket.emit('close'); };
+    socket.pause = () => {};
+    socket.resume = () => {};
+    return socket;
+  };
+
+  // 64 connections fill the cap; each is registered by handleConnection.
+  const held = [];
+  for (let i = 0; i < 64; i += 1) {
+    const socket = makeSocket();
+    held.push(socket);
+    remote.handleConnection(socket);
+  }
+  assert.equal(remote.connections, 64, 'the first 64 must be accepted');
+
+  const refused = makeSocket();
+  remote.handleConnection(refused);
+
+  assert.equal(remote.connections, 64, 'the 65th must not be registered');
+  assert.ok(refused.writes.some(frame => /Too many connections/.test(frame)), 'the 65th must be told why');
+  assert.ok(audits.some(event => event.reason === 'connection limit'), `the refusal must be audited, saw ${JSON.stringify(audits)}`);
 });
