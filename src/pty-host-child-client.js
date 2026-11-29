@@ -15,7 +15,11 @@ import { createFrameDecoder, encodeFrame } from './pty-host-protocol.js';
 const CHILD_SCRIPT = fileURLToPath(new URL('./pty-host-child.mjs', import.meta.url));
 
 export function createChildBackend({ script = CHILD_SCRIPT, spawnTimeoutMs = 15000 } = {}) {
-  const proc = spawnProcess(process.execPath, [script], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const proc = spawnProcess(process.execPath, [script], {
+    stdio: ['pipe', 'pipe', 'inherit'],
+    // The host uses this to notice that we are gone and reap its PTYs (#21).
+    env: { ...process.env, SENTIORA_HOST_PARENT_PID: String(process.pid) },
+  });
   const decoder = createFrameDecoder();
   const waiting = new Map(); // id -> { resolve, reject, timer }
   const handles = new Map(); // id -> { onData, onExit, pid }
