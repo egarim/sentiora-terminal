@@ -823,3 +823,47 @@ test('AUTH-27 a malformed line is audited, asserted from the call', async t => {
   assert.ok(socket.writes.some(frame => /Invalid request/.test(frame)), 'the refusal must be written');
   assert.ok(audits.some(event => event.reason === 'invalid json'), `the refusal must be audited, saw ${JSON.stringify(audits)}`);
 });
+
+test('AUTH-28 a client that will not read is cut off by a byte budget', async t => {
+  // 0008 on the #127 seam: the fake controls write() (always refusing), so crossing the budget is a
+  // known event rather than something to wait for. The earlier live-socket attempt was flaky for
+  // exactly that reason and was reverted.
+  const { startSocketServer } = await import('../src/socket-transport.js');
+  const { EventEmitter } = await import('node:events');
+
+  const previous = process.env.SENTIORA_MAX_BUFFERED_BYTES;
+  process.env.SENTIORA_MAX_BUFFERED_BYTES = '1000';
+  t.after(() => {
+    if (previous === undefined) delete process.env.SENTIORA_MAX_BUFFERED_BYTES;
+    else process.env.SENTIORA_MAX_BUFFERED_BYTES = previous;
+  });
+
+  const audits = [];
+  const remote = startSocketServer({
+    path: join(tmpdir(), `sentiora-fake-${Date.now()}-c.sock`),
+    tokens: { verify: () => ({ id: 't1', sessionId: 's1', scopes: ['observe'], expiresAt: Date.now() + 60000 }), noteUse: () => {} },
+    // A response bigger than the budget, so one write crosses it.
+    handleRequest: async (line, respond) => { await respond({ jsonrpc: '2.0', id: 1, result: { pad: 'x'.repeat(5000) } }); },
+    audit: event => audits.push(event),
+  });
+  t.after(() => remote.close().catch(() => {}));
+
+  const socket = new EventEmitter();
+  socket.destroyed = false;
+  socket.setEncoding = () => {};
+  socket.write = () => false;           // nothing is ever accepted
+  socket.end = callback => { if (callback) callback(); };
+  socket.destroy = () => { socket.destroyed = true; socket.emit('close'); };
+  socket.pause = () => {};
+  socket.resume = () => {};
+
+  remote.handleConnection(socket);
+  // The first line is the handshake; only then does a request reach the dispatcher.
+  socket.emit('data', JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize', params: { token: 'x' } }) + '\n');
+  await new Promise(resolve => setTimeout(resolve, 10));
+  socket.emit('data', JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'terminal.observe', params: { sessionId: 's1' } }) + '\n');
+  await new Promise(resolve => setTimeout(resolve, 100));
+
+  assert.ok(audits.some(event => event.reason === 'not reading'), `expected a not-reading audit, saw ${JSON.stringify(audits)}`);
+  assert.equal(socket.destroyed, true, 'a client that takes nothing must not keep the connection');
+});

@@ -19,6 +19,12 @@ const MAX_LINE_BYTES = 1 << 20;      // 1 MiB: a JSON-RPC request line, not a fi
 const MAX_CONNECTIONS = 64;          // one host, one operator, a handful of clients
 const MAX_INFLIGHT = 64;             // per connection; a pipeline deeper than this is a loop
 // Overridable so a test can exercise it in milliseconds rather than ten seconds.
+// Bytes a connection may leave unacknowledged. Bytes, not requests: MAX_INFLIGHT x response size
+// is unbounded without it (#109 measured +700 MiB from one paused reader; 0008).
+const DEFAULT_MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
+// Read per connection, not at module load: a test that lowers it via the environment must be
+// honoured even though the module was imported by an earlier test in the same file.
+const bufferedBudget = () => Number(process.env.SENTIORA_MAX_BUFFERED_BYTES ?? DEFAULT_MAX_BUFFERED_BYTES);
 const HANDSHAKE_TIMEOUT_MS = Number(process.env.SENTIORA_HANDSHAKE_TIMEOUT_MS ?? 10_000); // an
 // unauthenticated connection may not hold a slot forever
 const unauthorized = message => Object.assign(new Error(message), { code: -32001 });
@@ -69,18 +75,31 @@ export function startSocketServer({ path, tokens, handleRequest, audit = () => {
     let inflight = 0;
 
     let buffer = '';
+    let unacknowledged = 0; // bytes the client has not taken
     // Set once this connection has refused a line: further data must not be processed (#124, M2).
     let refusing = false;
     let paused = false;
-    socket.on('drain', () => { if (paused) { paused = false; socket.resume(); } });
+    socket.on('drain', () => { unacknowledged = 0; if (paused) { paused = false; socket.resume(); } });
     const send = payload => {
       if (socket.destroyed) return false;
       try {
         // A client that stops reading must stop us producing. `write` returns false once the
         // kernel buffer is full; ignoring that grew RSS by 148 MiB for one paused reader (#103).
-        if (!socket.write(`${JSON.stringify(payload)}\n`) && !paused) {
-          paused = true;
-          socket.pause();
+        const frame = `${JSON.stringify(payload)}\n`;
+        if (!socket.write(frame)) {
+          // The kernel has not taken it, so these bytes are ours until `drain` says otherwise.
+          unacknowledged += frame.length;
+          if (unacknowledged > bufferedBudget()) {
+            audit({ event: 'socket.rejected', reason: 'not reading', bytes: unacknowledged });
+            socket.destroy();
+            return false;
+          }
+          if (!paused) {
+            paused = true;
+            socket.pause();
+          }
+        } else {
+          unacknowledged = 0;
         }
         return true;
       } catch { return false; }
