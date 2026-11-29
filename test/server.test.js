@@ -583,6 +583,12 @@ test('TK-08 a handover whose response is lost leaves the session with its owner'
   })).sent[0];
   assert.ok(typed.result, `the previous owner must still be able to type: ${JSON.stringify(typed.error)}`);
 
+  // #109 M2: auditing at dispatch would record a handover nobody was told about.
+  assert.doesNotMatch(api.stderr, /handover\.rotate/, 'an undelivered handover must not be audited');
+
+  // #109 M2: auditing at dispatch would record a handover nobody was told about.
+  assert.doesNotMatch(api.stderr, /handover\.rotate/, 'an undelivered handover must not be audited');
+
   const retried = (await api.request(5, 'terminal.handover', { sessionId, owner: first.owner })).sent[0];
   assert.ok(retried.result?.owner, `the handover must still be possible: ${JSON.stringify(retried.error)}`);
 
