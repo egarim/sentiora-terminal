@@ -622,3 +622,25 @@ test('AUTH-19 the in-flight bound refuses a pipeline of blocked waits', async t 
   assert.equal(refused.error.code, -32001);
   client.end();
 });
+
+test('AUTH-21 the handshake deadline closes an unauthenticated connection', async t => {
+  const endpoint = endpointPath();
+  const previous = process.env.SENTIORA_HANDSHAKE_TIMEOUT_MS;
+  process.env.SENTIORA_HANDSHAKE_TIMEOUT_MS = '250';
+  const runtime = await startRuntime({ socket: endpoint });
+  t.after(async () => {
+    if (previous === undefined) delete process.env.SENTIORA_HANDSHAKE_TIMEOUT_MS;
+    else process.env.SENTIORA_HANDSHAKE_TIMEOUT_MS = previous;
+    await runtime.stop();
+    await cleanupEndpoint(endpoint);
+  });
+  await waitForEndpoint(endpoint);
+
+  const client = await connect(endpoint);
+  t.after(() => client.end());
+  // No initialize: the slot must be released, not held until the process ends.
+  await new Promise(resolve => setTimeout(resolve, 800));
+  assert.equal(client.closed, true, 'an unauthenticated connection must be closed by the deadline');
+  assert.match(runtime.stderr(), /handshake timeout/);
+});
+
