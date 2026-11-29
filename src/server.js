@@ -203,8 +203,16 @@ function mailboxWait(mailbox,afterSequence,timeoutMs){
 // session is therefore spawned and observed first and enters the registry only once
 // the transport has confirmed those bytes -- commit() on success, rollback() on
 // anything else.
+// Creates that have passed the limit check but have not spawned yet. The check and this counter are
+// one synchronous step. Without that, a spawn that yields -- a child-process host, 0009 -- lets two
+// pipelined creates past the limit before either registers, which ST14-12 catches.
+let reserved=0;
 async function createSession(p){
-  if(sessions.size+inflight.size>=SESSION_LIMIT)throw Error('Session limit');
+if(sessions.size+inflight.size+reserved>=SESSION_LIMIT)throw Error('Session limit');
+reserved+=1;
+try{return await createSessionInner(p);}finally{reserved-=1;}
+}
+async function createSessionInner(p){
   const {command,args=[],cwd=process.cwd(),cols=120,rows=40,conptyDll,env,recordInput,recordBytes,parent,closeChildren,takeover}=p;dimensions(cols,rows);
   if(typeof command!=='string'||!command||!Array.isArray(args)||args.some(a=>typeof a!=='string'))throw Error('Invalid command');
   if(conptyDll!==undefined&&typeof conptyDll!=='boolean')throw Error('Invalid conptyDll');
