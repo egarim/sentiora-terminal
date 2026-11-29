@@ -40,7 +40,7 @@ export function startSocketServer({ path, tokens, handleRequest, audit = () => {
   }
 
   const sockets = new Set();
-  const server = net.createServer(socket => {
+  const handleConnection = socket => {
     if (sockets.size >= MAX_CONNECTIONS) {
       // Refused before the handshake: an unauthenticated connection is the cheapest thing to
       // create and the most expensive to keep.
@@ -202,9 +202,11 @@ export function startSocketServer({ path, tokens, handleRequest, audit = () => {
       }, grant, scope);
       tokens.noteUse(grant.id, grant.sessionId, method, outcome);
     };
-  });
+  };
+  const server = net.createServer(handleConnection);
 
   return {
+    handleConnection,
     /** Resolves once listening; rejects with the OS error, which is what an operator needs to see. */
     listen() {
       return new Promise((resolve, reject) => {
