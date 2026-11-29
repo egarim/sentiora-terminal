@@ -715,7 +715,7 @@ Eight consecutive runs on Windows 11 ARM64 build 26200, Node v24.18.1, after the
 109 = the 37 pre-existing runtime tests plus 72 desktop tests, 0 skipped. The two new CI jobs have
 **never run on GitHub Actions** — this table is local evidence only and does not imply CI validation.
 
-### Interaction tests in a real browser (E2E-01..07)
+### Interaction tests in a real browser (E2E-01..17)
 
 > **Counts below are from the first slice.** Seventeen browser tests now run in CI
 > (`E2E-01..17`): the seven here, plus viewer tree and log (`E2E-08`/`09`), the two-directional
@@ -724,7 +724,8 @@ Eight consecutive runs on Windows 11 ARM64 build 26200, Node v24.18.1, after the
 > (`E2E-17`). Recorded after independent verification (#89) found this section stale.
 
 `npm --prefix apps/desktop run test:e2e` builds the UI, boots the real loopback IPC server with a
-**scriptable fake runtime** standing in for a shell, and drives the built page in Chromium. The fake is
+**real PTY bridge** for most specs (ten of seventeen) and a scriptable fake for the rest, driving the
+built page in Chromium. The fake is
 deliberate: the question is what the UI does with a session, not whether ConPTY works — that is
 `test:native`'s job on the Windows cells.
 
@@ -741,9 +742,10 @@ failed on CI" without an artifact is not a bug report.
 
 The token is delivered in the URL **fragment**, exactly as the real launcher does, so the tests walk
 the bootstrap path a user walks rather than a test-only shortcut.
-Two runtimes, on purpose. `E2E-01..04` drive the **scriptable fake** runtime: they are about the UI's own
-behaviour (token gate, shell picker, tabs, status bar), and a failure there must not be caused by ConPTY.
-`E2E-05..07` drive **`src/server.js` with actual shells**, which is what issue #19 asks for:
+Two runtimes, on purpose. `E2E-01..04` drive the **scriptable fake** runtime: they are about the
+bootstrap path a user walks (token gate, shell picker, tabs, status bar), and a failure there must not
+be caused by ConPTY. `E2E-05..17` drive `startApp({ real: true })` against `src/server.js` and
+node-pty, which is what issue #19 asks for:
 
 | test | what it proves |
 | --- | --- |
