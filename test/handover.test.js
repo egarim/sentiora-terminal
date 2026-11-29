@@ -167,6 +167,19 @@ test('TK-01 takeover displaces the owner, and the displaced token is told it los
   });
   assert.equal(typeof session.takeover, 'string', 'a supervisor capability was asked for');
 
+  // The issue says TK-01 asserts that the capability cannot type; it did not (#145 F2). This must run
+  // BEFORE the takeover consumes the capability, or the request is refused merely for being stale and
+  // the assertion cannot fail when the capability is wrongly accepted as an owner.
+  const beforeSnapshot = await runtime.call('terminal.observe', { sessionId: session.sessionId });
+  for (const [method, params] of [
+    ['terminal.type', { sessionId: session.sessionId, revision: beforeSnapshot.revision, text: 'z' }],
+    ['terminal.resize', { sessionId: session.sessionId, cols: 70, rows: 18 }],
+    ['terminal.close', { sessionId: session.sessionId }],
+  ]) {
+    const refused = await runtime.request(method, { ...params, owner: session.takeover });
+    assert.ok(refused.error, `the capability must not be usable as an owner for ${method}`);
+  }
+
   const taken = await runtime.call('terminal.takeover', { sessionId: session.sessionId, capability: session.takeover });
   assert.equal(typeof taken.owner, 'string');
   assert.notEqual(taken.owner, session.owner, 'takeover rotates the owner token');
@@ -177,6 +190,14 @@ test('TK-01 takeover displaces the owner, and the displaced token is told it los
     sessionId: session.sessionId, owner: taken.owner, revision: snapshot.revision, text: 'x',
   });
   assert.ok(typed.result, `the new owner must be able to type: ${JSON.stringify(typed.error)}`);
+
+  // #145 F3: resize used to answer a generic 'Resize denied' while type, close and recording said
+  // 'Ownership lost'. A displaced owner must be able to tell the two apart on every mutating method.
+  const displacedResize = await runtime.request('terminal.resize', {
+    sessionId: session.sessionId, owner: session.owner, cols: 70, rows: 18,
+  });
+  assert.match(JSON.stringify(displacedResize.error ?? {}), /Ownership lost/,
+    'a displaced owner must be told it lost ownership when resizing');
 
   // The agent — the displaced owner — is told it was displaced, not that its token was wrong.
   const displaced = await runtime.request('terminal.type', {

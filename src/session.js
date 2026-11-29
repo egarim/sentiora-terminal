@@ -147,7 +147,9 @@ export class Session {
   }
   async resize(owner,cols,rows){
     await this.pending;
-    if(owner!==this.owner||this.closed||this.exit)throw Error('Resize denied');
+    if(owner!==this.owner||this.closed||this.exit)throw owner!==this.owner
+      ? this.ownershipError(owner,'Resize denied')
+      : Error('Resize denied');
     dimensions(cols,rows);this.pty.resize(cols,rows);this.terminal.resize(cols,rows);this.recording.recordResize(cols,rows);this.changed();return this.observe();
   }
   // Read-only live stream (issue #27). A watcher polls with the cursor it was last
