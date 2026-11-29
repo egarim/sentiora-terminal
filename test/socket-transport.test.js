@@ -787,6 +787,8 @@ test('AUTH-26 an oversized line closes the connection as a barrier, not a sugges
   socket.emit('data', JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'terminal.observe', params: { sessionId: 's1' } }) + '\n');
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(handled.length, 1, 'an authorised request must reach the dispatcher before the barrier is tested');
+  // The acceptance record had no test either (#92): a connection that authenticates must leave one.
+  assert.ok(audits.some(event => event.event === 'socket.accepted'), `an accepted connection must be recorded, saw ${JSON.stringify(audits)}`);
 
   socket.emit('data', 'x'.repeat(1024 * 1024 + 16));
   assert.ok(socket.writes.some(frame => /Request line too long/.test(frame)), 'the refusal must be written');
