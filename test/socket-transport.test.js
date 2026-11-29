@@ -791,3 +791,35 @@ test('AUTH-26 an oversized line closes the connection as a barrier, not a sugges
   await new Promise(resolve => setTimeout(resolve, 50));
   assert.deepEqual(handled, [], 'a line sent after the refusal must not reach the dispatcher');
 });
+
+test('AUTH-27 a malformed line is audited, asserted from the call', async t => {
+  // #110 claimed this audit; the fifth review found it mutation-invisible because a real socket plus a
+  // live stderr buffer cannot observe it reliably (#92). Here the audit is an injected function.
+  const { startSocketServer } = await import('../src/socket-transport.js');
+  const { EventEmitter } = await import('node:events');
+
+  const audits = [];
+  const remote = startSocketServer({
+    path: join(tmpdir(), `sentiora-fake-${Date.now()}-b.sock`),
+    tokens: { verify: () => null, noteUse: () => {} },
+    handleRequest: async () => {},
+    audit: event => audits.push(event),
+  });
+  t.after(() => remote.close().catch(() => {}));
+
+  const socket = new EventEmitter();
+  socket.destroyed = false;
+  socket.writes = [];
+  socket.setEncoding = () => {};
+  socket.write = frame => { socket.writes.push(String(frame)); return true; };
+  socket.end = callback => { if (callback) callback(); };
+  socket.destroy = () => { socket.destroyed = true; socket.emit('close'); };
+  socket.pause = () => {};
+  socket.resume = () => {};
+
+  remote.handleConnection(socket);
+  socket.emit('data', '{ not json\n');
+
+  assert.ok(socket.writes.some(frame => /Invalid request/.test(frame)), 'the refusal must be written');
+  assert.ok(audits.some(event => event.reason === 'invalid json'), `the refusal must be audited, saw ${JSON.stringify(audits)}`);
+});
