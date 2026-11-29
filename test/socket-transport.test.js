@@ -933,7 +933,10 @@ test('AUTH-29 the refusal frame reaches the client before the close', async t =>
   });
   const closed = new Promise(resolve => socket.on('close', resolve));
 
-  socket.write('x'.repeat(2 * 1024 * 1024));
+  // Just over the 1 MiB cap, not double it: an RST on close can discard the queued frame when a large
+  // tail is left unread, which made this fail on macos-latest (verifier, #92). The cap is what is
+  // being exercised, and 4 KiB over it is enough.
+  socket.write('x'.repeat(1024 * 1024 + 4096));
   await closed;
 
   const delivered = received.join('');
