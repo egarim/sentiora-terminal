@@ -36,3 +36,26 @@ Because the alternative — no cap, rely on `MAX_INFLIGHT` — is what produced 
 1. Is per-connection the right scope, or should the budget be per *token*, since a token can open several connections?
 2. Should a client that is merely slow — not hostile — get a grace period before destruction, or is 8 MiB already generous enough that slowness means brokenness?
 3. Does destroying mid-response corrupt anything the client has already committed to? (`terminal.recording` is read-only, so the answer is probably "no", but the same code path serves `terminal.post`.)
+
+## Attempt, 2026-11-29 — implemented, mutation-verified, reverted
+
+The implementation landed and behaved: `MAX_BUFFERED_BYTES` counted bytes written while `write()`
+returned false, audited `not reading`, destroyed the connection; all 18 existing socket tests stayed
+green under the default 8 MiB budget.
+
+The mutation also worked: with the cap disabled, `AUTH-24` (a client that pauses after the handshake
+and requests a 200 KB recording) failed in 3.4 s.
+
+**It was reverted anyway, because the test was not deterministic.** Alone it passed in 3.3 s; inside
+`npm run test:server` it failed at 7.7 s, and at 14.2 s after widening the polls. The observation is
+asynchronous — audit write, then destruction, seen by a client that reads nothing — and a longer poll
+does not make it a gate. A flaky security test trains people to retry it, which is the practice
+`0001` exists to stop, and it lets the guard be removed later without anyone noticing which failure
+was real.
+
+### What the next attempt needs
+
+Not a longer sleep. The test must **drive the timing**: a fake socket whose `write()` returns `false`
+on demand, so the budget is crossed at a known moment and the destruction is observed synchronously.
+That is the same class of fix the review demanded for `C06` (barriers, not hoping the scheduler
+cooperates), and it is a harness change rather than a test tweak.
