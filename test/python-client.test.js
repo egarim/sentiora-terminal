@@ -42,6 +42,8 @@ test('PY-01 the Python client drives a real session end to end', { timeout: 1200
 
   const { stdout } = await execFileAsync(python, [SELFCHECK, ROOT], { timeout: 120000 });
   const passes = stdout.split('\n').filter(line => line.startsWith('PASS '));
-  assert.ok(passes.length >= 9, `expected at least 9 passing checks, saw ${passes.length}:\n${stdout}`);
+  // Exactly the published count, not a floor: #89 found the gate passing at 9 of 12, which
+  // would let three checks disappear without a red cell.
+  assert.equal(passes.length, 12, `expected 12 passing checks, saw ${passes.length}`);
   assert.match(stdout, /PYTHON CLIENT SELF-CHECK PASSED/);
 });
