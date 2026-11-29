@@ -744,3 +744,50 @@ test('AUTH-25 a stream poll shares the waiter cap and cannot exhaust it', async 
   assert.ok(refused, 'stream polls must be bounded by the same waiter cap');
   client.end();
 });
+
+test('AUTH-26 an oversized line closes the connection as a barrier, not a suggestion', async t => {
+  // Driven, not watched: no real socket, no close event to race, no live stderr buffer (#92).
+  const { startSocketServer } = await import('../src/socket-transport.js');
+  const { EventEmitter } = await import('node:events');
+
+  const audits = [];
+  const handled = [];
+  const remote = startSocketServer({
+    path: join(tmpdir(), `sentiora-fake-${Date.now()}.sock`),
+    tokens: {
+      // A token that authenticates, so the connection reaches the dispatcher -- without this the test
+      // passes even with the barrier removed, because an unauthenticated line never gets that far.
+      verify: token => (token === 'fake-token' ? { id: 't1', sessionId: 's1', scopes: ['observe'], expiresAt: Date.now() + 60000 } : null),
+      noteUse: () => {},
+    },
+    handleRequest: async line => { handled.push(line); },
+    audit: event => audits.push(event),
+  });
+  t.after(() => remote.close().catch(() => {}));
+
+  const socket = new EventEmitter();
+  socket.destroyed = false;
+  socket.writes = [];
+  socket.setEncoding = () => {};
+  socket.write = frame => { socket.writes.push(String(frame)); return true; };
+  socket.end = callback => { if (callback) callback(); };
+  socket.destroy = () => { socket.destroyed = true; socket.emit('close'); };
+  socket.pause = () => {};
+  socket.resume = () => {};
+
+  remote.handleConnection(socket);
+
+  // Authenticate, so subsequent lines would reach the dispatcher.
+  socket.emit('data', JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { token: 'fake-token' } }) + '\n');
+  await new Promise(resolve => setTimeout(resolve, 10));
+
+  socket.emit('data', 'x'.repeat(1024 * 1024 + 16));
+  assert.ok(socket.writes.some(frame => /Request line too long/.test(frame)), 'the refusal must be written');
+  assert.ok(audits.some(event => event.reason === 'line too long'), 'the refusal must be audited');
+  assert.equal(socket.destroyed, true, 'the connection must be closed');
+
+  // #124 M2: on an authenticated connection a later line WOULD reach the dispatcher without the barrier.
+  socket.emit('data', JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'terminal.observe', params: { sessionId: 's1' } }) + '\n');
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.deepEqual(handled, [], 'a line sent after the refusal must not reach the dispatcher');
+});
