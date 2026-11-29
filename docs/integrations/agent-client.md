@@ -136,11 +136,10 @@ What the connection may then do is exactly its scopes, for exactly its session:
 Refused over the socket whatever the scopes: `terminal.create`, `terminal.grant`, `terminal.revoke`,
 `terminal.takeover`, `terminal.handover`. Those move authority, and they stay on the trusted side.
 
-**Known limitation, found by independent review (#90):** only the `observe` scope is enforced end to
-end so far. An `input`, `record` or `mailbox` token is issued and scope-checked, but the dispatcher
-still asks for the owner or mailbox capability, so those scopes cannot yet act. Granting them is
-therefore not a grant of authority today; the wiring is tracked in issue #92. Do not rely on a
-non-observe scope until that issue closes.
+**Scopes are enforced by the dispatcher (#92).** A verified token travels with the request as its own
+authority: the method is checked against the scope table, the session against the token, and the
+token stands in for the owner for the methods its scope covers. A token that lacks the scope is
+refused with `-32001`, whatever else it presents.
 
 **Known limitation, found by independent review (#90):** only the `observe` scope is enforced end to
 end so far. An `input`, `record` or `mailbox` token is issued and scope-checked, but the dispatcher
