@@ -410,7 +410,11 @@ test('TK-09 both owners typing at the instant of a handover leave exactly one wr
   await new Promise(resolve => setTimeout(resolve, 300));
   const final = await runtime.call('terminal.observe', { sessionId: session.sessionId, owner: nextOwner });
   const screen = JSON.stringify(final);
-  const count = needle => (screen.match(new RegExp(needle, 'g')) ?? []).length;
+  // The fixture echoes each stdin CHUNK as one RAW:<hex> line, so a write may arrive split. Concatenate
+  // the hex stream before counting: otherwise this asserts on chunk boundaries, a transport detail, and
+  // failed on macos-latest for that reason (#151 correction).
+  const stream = [...screen.matchAll(/RAW:([0-9a-f]+)/g)].map(match => match[1]).join('');
+  const count = needle => (stream.match(new RegExp(needle, 'g')) ?? []).length;
 
   // RAW:414141 is the racing write, RAW:424242 the refused one, RAW:434343 the new owner's.
   // The assertion that makes this a criterion rather than a suggestion: the racing write's response
