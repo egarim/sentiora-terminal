@@ -586,8 +586,11 @@ test('TK-08 a handover whose response is lost leaves the session with its owner'
   // #109 M2: auditing at dispatch would record a handover nobody was told about.
   assert.doesNotMatch(api.stderr, /handover\.rotate/, 'an undelivered handover must not be audited');
 
-  // #109 M2: auditing at dispatch would record a handover nobody was told about.
-  assert.doesNotMatch(api.stderr, /handover\.rotate/, 'an undelivered handover must not be audited');
+  // A rollback must not revoke delegations either: revocation belongs to commit, not to the attempt.
+  const delegated = (await api.request(7, 'terminal.grant', { sessionId, owner: first.owner, scopes: ['observe'], ttlMs: 60000 })).sent[0];
+  assert.ok(delegated.result?.token, `a grant for the test must succeed: ${JSON.stringify(delegated.error)}`);
+  const delegatedAfter = (await api.request(8, 'terminal.revoke', { sessionId, owner: first.owner, token: delegated.result.token })).sent[0];
+  assert.deepEqual(delegatedAfter.result, { revoked: 1 }, 'the delegation survived the rollback and is still revocable');
 
   const retried = (await api.request(5, 'terminal.handover', { sessionId, owner: first.owner })).sent[0];
   assert.ok(retried.result?.owner, `the handover must still be possible: ${JSON.stringify(retried.error)}`);
@@ -596,5 +599,6 @@ test('TK-08 a handover whose response is lost leaves the session with its owner'
     sessionId, owner: first.owner, revision: typed.result.revision, text: 'y',
   })).sent[0];
   assert.match(JSON.stringify(displaced.error ?? {}), /Ownership lost/);
+  assert.equal((api.stderr.match(/handover\.rotate/g) ?? []).length, 1, 'exactly one rotation audit for one delivered handover');
   await api.close(sessionId, retried.result.owner);
 });
