@@ -18,6 +18,7 @@ import { existsSync, unlinkSync } from 'node:fs';
 const MAX_LINE_BYTES = 1 << 20;      // 1 MiB: a JSON-RPC request line, not a file upload
 const MAX_CONNECTIONS = 64;          // one host, one operator, a handful of clients
 const MAX_INFLIGHT = 64;             // per connection; a pipeline deeper than this is a loop
+const HANDSHAKE_TIMEOUT_MS = 10_000; // an unauthenticated connection may not hold a slot forever
 const unauthorized = message => Object.assign(new Error(message), { code: -32001 });
 
 /**
@@ -52,15 +53,33 @@ export function startSocketServer({ path, tokens, handleRequest, audit = () => {
 
     let grant = null;
     let rawToken = null;
+    // An unauthenticated connection is a slot; without a deadline, 64 of them lock the transport out
+    // (#103). The clock starts at connect, not at the first byte.
+    const handshakeTimer = setTimeout(() => {
+      if (grant !== null) return;
+      audit({ event: 'socket.rejected', reason: 'handshake timeout' });
+      socket.destroy();
+    }, HANDSHAKE_TIMEOUT_MS);
+    socket.on('close', () => clearTimeout(handshakeTimer));
     // This connection's own request-id namespace (#95, finding 4): ids are client-chosen, so two
     // connections using the same number must not share an entry in the cancellation table.
     const scope = `sock-${randomUUID()}`;
     let inflight = 0;
 
     let buffer = '';
+    let paused = false;
+    socket.on('drain', () => { if (paused) { paused = false; socket.resume(); } });
     const send = payload => {
       if (socket.destroyed) return false;
-      try { socket.write(`${JSON.stringify(payload)}\n`); return true; } catch { return false; }
+      try {
+        // A client that stops reading must stop us producing. `write` returns false once the
+        // kernel buffer is full; ignoring that grew RSS by 148 MiB for one paused reader (#103).
+        if (!socket.write(`${JSON.stringify(payload)}\n`) && !paused) {
+          paused = true;
+          socket.pause();
+        }
+        return true;
+      } catch { return false; }
     };
 
     socket.on('data', chunk => {
