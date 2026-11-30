@@ -52,28 +52,32 @@ Proposal for review: implement **one host per runtime first**, since it satisfie
 
 If the measured crash rate is unchanged with the PTY work in a child — i.e. the crash is in the *runtime's* use of node-pty rather than in node-pty's native code — then the process boundary is in the wrong place and the investigation should say so rather than ship containment that contains nothing.
 
-## Decision taken (2026-11-30): opt-in, revisit on CI data
+## Decision taken (2026-11-30): opt-in, and the cost measured correctly
 
-The child-process host is implemented (`src/pty-host-child.mjs`, `src/pty-host-child-client.js`),
-selectable with `SENTIORA_PTY_HOST=child`, and it passes the entire suite:
+**Correction, same day.** The first version of this section claimed the child host costs about 2×
+the suite time (~302 s vs ~155 s). That comparison was wrong: it set a **full** suite run under the
+child host against a **server-only** run inline. Measured at one commit, both full:
 
-| path | full suite | leftover processes |
+| path | full `npm test` | leftovers |
 | --- | --- | --- |
-| inline (default) | ~155 s | 0 |
-| child process | ~302 s | 0 |
+| inline (default) | **300 s** | 0 |
+| child process | **298 s** | 0 |
 
-**Owner decision: keep it opt-in for now, and revisit after CI data.** The reasoning, recorded so it
-is not re-litigated: the ~2× suite time is a proxy for a per-keystroke IPC hop that has not been
-measured, and one green run of a synthetic suite is not evidence that the crash is contained.
+**0.99× — no measurable overhead.** Per-command latency, 40 `terminal.type` round trips each:
 
-### The revisit trigger
+| command | inline | child |
+| --- | --- | --- |
+| `terminal.type` median | 0.09–0.12 ms | 0.10–0.13 ms |
+| `terminal.type` p95 | 0.45 ms | 0.39–0.98 ms |
+| `terminal.close` | 27 ms | 32 ms |
+| `terminal.create` | 224–242 ms | 217–362 ms |
 
-Flip the default when **both** hold:
+The IPC hop is ~0.01 ms per keystroke because the write is queued before the response is sent. The
+host process is spawned when the runtime loads, not per session, so `create` is unchanged.
 
-1. the `windows-latest` crash signature (`harness op rpc … did not answer`, `Invalid pty`, `3221225477`)
-   has stopped appearing across several pull requests on the inline path — the prediction recorded on
-   #21 after #165; or it still appears and the same signature does **not** appear with
-   `SENTIORA_PTY_HOST=child`;
-2. a measured per-command latency for `terminal.type` through the host is acceptable for interactive use.
+### What the owner decided, and on what basis
 
-The mechanism is reversible with the same environment variable, which is why opt-in is not a commitment.
+Opt-in for now, revisited after CI data. That decision was taken against the 2× figure, which was
+wrong. It is recorded here rather than quietly re-decided: the decision stands until the owner
+revisits it, but the reason has changed from "it costs 2×" to "there is no measured cost, and the
+crash evidence is still outstanding".

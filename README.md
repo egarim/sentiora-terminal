@@ -63,7 +63,8 @@ reported rather than silent; see
 
 **Isolation (opt-in).** `SENTIORA_PTY_HOST=child` runs the native PTY layer in a separate process, so a
 crash there kills the host rather than the runtime and every session it owned reports an exit. It passes
-the whole suite but roughly doubles its runtime (~302 s vs ~155 s), so it is not the default yet. See
+the whole suite at the same speed as inline (300 s vs 298 s, measured) and is still not the default,
+because the crash evidence it would prevent is not yet in. See
 [`docs/decisions/0009-pty-containment.md`](docs/decisions/0009-pty-containment.md).
 
 What works today: the JSON-RPC runtime with terminal sessions, ownership transfer and takeover, the
