@@ -1,6 +1,7 @@
 // Every PTY is created through the host seam (src/pty-host.js). The backend itself is imported only
 // there, so 0009's process boundary changes one file rather than every call site.
 import { createPtyHost } from './pty-host.js';
+import { ptyPatched } from './pty-backend.js';
 import xterm from '@xterm/headless';
 import {createInterface} from 'node:readline';
 import {randomBytes} from 'node:crypto';
@@ -331,7 +332,7 @@ export async function dispatch(method,p,deferred,auth=null){
   // issue #27, so a client can feature-detect it instead of probing for an Unknown
   // method error. Additive: protocolVersion stays 1 because nothing existing
   // changed shape.
-  if(method==='initialize')return {protocolVersion:1,platform:process.platform,arch:process.arch,conptyDll:conptyDllDefault,stream:1,recording:1,mailbox:1};
+  if(method==='initialize')return {protocolVersion:1,platform:process.platform,arch:process.arch,conptyDll:conptyDllDefault,ptyPatched,stream:1,recording:1,mailbox:1};
   if(method==='terminal.create'){const created=await createSession(p);deferred.push(created);return created.result;}
   if(method==='terminal.list'){
   // The list is observation: a token without `observe` must not read it. #95 found this returning the
