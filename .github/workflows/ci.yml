@@ -104,12 +104,15 @@ jobs:
       # removes the contention instead of widening the budget, which would only
       # mask a genuine hang.
       - name: Mocked unit tests
+        timeout-minutes: 8
         run: npm run test:unit
 
       - name: Native PTY tests
+        timeout-minutes: 12
         run: npm run test:native
 
       - name: JSON-RPC server tests
+        timeout-minutes: 12
         run: npm run test:server
 
       # Separate step for the same reason as above: fault injection drives the real
@@ -141,6 +144,7 @@ jobs:
       # substitute, and listing it both as coverage and as a casualty would be
       # self-contradictory.
       - name: Fault injection tests
+        timeout-minutes: 12
         env:
           SENTIORA_FAULT_FILL: '1'
         run: npm run test:fault
@@ -184,6 +188,26 @@ jobs:
       # and exception code.
       #
       # Best effort: it runs only after a failure and must not fail the job twice.
+
+      # #171: the other Windows signature is not a crash. The suite stops printing and the job is
+      # cancelled, which leaves no Application Error event and no failed test -- the step below
+      # reports "not a process crash", correctly, and tells us nothing else.
+      #
+      # This runs for cancelled() too, and lists what the runner still has alive. On a hang the
+      # interesting question is *which* processes survive: a node test runner blocked in a native
+      # call, a conhost, or an orphan that should have been reaped.
+      - name: Process snapshot after failure or cancellation
+        if: (failure() || cancelled()) && startsWith(matrix.os, 'windows')
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          # Every node process with its parent and command line: enough to tell a stuck runner from
+          # an orphan, and to see whether a PTY child outlived the session that owned it.
+          Get-CimInstance Win32_Process -Filter "Name='node.exe'" |
+            Select-Object ProcessId, ParentProcessId, CreationDate, CommandLine |
+            Format-List | Out-String -Width 400
+          Get-Process conhost -ErrorAction SilentlyContinue |
+            Select-Object Id, StartTime, CPU | Format-Table | Out-String
       - name: Windows crash evidence after failure
         if: failure() && startsWith(matrix.os, 'windows')
         shell: pwsh
