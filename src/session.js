@@ -265,12 +265,23 @@ export class Session {
   async close(){
     if(this.closed)return;
     this.closed=true;
+  const closingPid=this.pid; // captured before kill: node-pty may clear it on exit
 try{this.pty.kill();}catch(error){this.noteCloseError(error);}
     this.releaseDeferredKill();
     this.state='released';this.changed();
     let timer;
     try{
       await Promise.race([this.pending,new Promise(resolve=>{timer=setTimeout(resolve,CLOSE_GRACE_MS);})]);
+  // pty.kill() issues the kill; on Windows the child is not dead when it returns. A caller that treats
+  // close() as "the PTY is gone" leaks it when the runtime is in-process (#21: TK-07 left one fixture
+  // running per isolated run, traced to a registered session). Wait, bounded, and only then return.
+  if(Number.isInteger(closingPid)&&closingPid>0){
+    const killDeadline=Date.now()+2000;
+    while(Date.now()<killDeadline){
+      try{process.kill(closingPid,0);}catch{break;}
+      await new Promise(resolve=>setTimeout(resolve,25));
+    }
+  }
     }catch(error){this.noteCloseError(error);}finally{clearTimeout(timer);}
     for(const s of this.subscriptions){try{s.dispose();}catch(error){this.noteCloseError(error);}}
     // The emulator is disposed but its buffer stays readable, and observing a
