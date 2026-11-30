@@ -574,10 +574,22 @@ export async function shutdown(){
   if(remoteServer){const closingRemote=remoteServer;remoteServer=null;await closingRemote.close().catch(()=>{});}
 
   const doomed=[...sessions.values()];sessions.clear();
+  // The PTY kill is issued, but on Windows the child does not die synchronously: a runtime that exits
+  // immediately after shutdown() leaves the child running (`echo '<create>' | node src/server.js`
+  // leaked one fixture every time, #21). Wait, bounded, for the pids to go away.
+  const reap=doomed.map(session=>session.pid).filter(pid=>Number.isInteger(pid)&&pid>0);
   const pending=[...inflight];inflight.clear();
   // abandon() rather than close() so a teardown that fails is reported the same way
   // an interactive close that fails is.
   await Promise.allSettled([...pending.map(r=>r.rollback()),...doomed.map(s=>abandon(s))]);
+  // Bounded: a child that refuses to die must not hang shutdown forever.
+  const reapDeadline=Date.now()+2000;
+  while(reap.length>0&&Date.now()<reapDeadline){
+    const still=reap.filter(pid=>{try{process.kill(pid,0);return true;}catch{return false;}});
+    if(still.length===0)break;
+    if(still.length!==reap.length)reap.length=0,reap.push(...still);
+    await new Promise(resolve=>setTimeout(resolve,50));
+  }
 }
 function startStdioTransport(){
   const rl=createInterface({input:process.stdin,crlfDelay:Infinity});
