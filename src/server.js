@@ -628,4 +628,9 @@ async function startRemoteSocket(path){
     process.exitCode=1;
   }
 }
-if(isMainModule()){startStdioTransport();void startRemoteSocket(socketPathFromArgs(process.argv.slice(2)));}
+// Exported so `bin/sentiora.mjs` starts exactly what running this file directly starts.
+export function main(argv=process.argv.slice(2)){
+startStdioTransport();
+void startRemoteSocket(socketPathFromArgs(argv));
+}
+if(isMainModule())main();
