@@ -40,6 +40,26 @@ Every screenshot below is generated from the running app by
 **First run.** The app detects the shells on your machine; sessions live in a local backend process, so
 closing the window does not kill them.
 
+## Install
+
+**There is no published package or installer yet.** `package.json` is private, there is no release
+workflow, and the only supported way to run the runtime is from source. The distribution plan and
+the decisions it still needs are in
+[`docs/decisions/0010-releases-and-distribution.md`](docs/decisions/0010-releases-and-distribution.md).
+
+From a clone:
+
+```powershell
+npm ci                          # runtime + native deps (Node.js >= 22)
+npm test                        # 343 tests, including the Windows-native cells
+node src/server.js              # JSON-RPC over stdio
+npm --prefix apps/desktop run dev   # the desktop UI, in a browser
+```
+
+What works today: the JSON-RPC runtime with terminal sessions, ownership transfer and takeover, the
+authenticated local socket, and the desktop UI run from source. What does not exist yet: an npm
+package, signed Windows installers, `winget`/`brew` packages, and auto-update.
+
 ## Vision
 
 Sentiora takes its name from the Latin *sentire*: to feel, sense or perceive. It is a proposed sensorimotor interface for artificial intelligence, beginning with the terminal.
