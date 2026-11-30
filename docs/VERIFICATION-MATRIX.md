@@ -41,10 +41,15 @@ self-check.
 
 ### Client checks
 
+These are now part of the gate rather than run by hand: `node scripts/verify.mjs --with-clients`.
+
 | date | machine | check | result |
 | --- | --- | --- | --- |
-| 2026-11-30 | `surface` | `dotnet run --project clients/dotnet/Sentiora.ContractCheck -- .` | **CONTRACT CHECK PASSED** (2886 ms) |
-| 2026-11-30 | `surface` | `python clients/python/selfcheck.py .` | **12 checks, 0 failure(s)** |
+| 2026-11-30 | `surface` | `node scripts/verify.mjs --with-clients` | `dotnet contract` ok (6736 ms), `python selfcheck` ok (1640 ms), alongside 350 runtime tests |
+
+Earlier manual runs, kept because they are the first evidence for those two checks:
+`dotnet run --project clients/dotnet/Sentiora.ContractCheck -- .` → CONTRACT CHECK PASSED (2886 ms);
+`python clients/python/selfcheck.py .` → 12 checks, 0 failure(s).
 
 ## Unverified platforms
 
