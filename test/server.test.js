@@ -564,6 +564,14 @@ test('TK-07 a takeover whose response is lost leaves the session with its previo
   // And the delivered one is audited exactly once.
   assert.equal((api.stderr.match(/takeover\.rotate/g) ?? []).length, 1, 'exactly one rotation audit for one delivered takeover');
   await api.close(sessionId, retried.result.owner);
+
+  // #21: a close that answers is not a close that killed. This PTY was traced to a real registration
+  // and outlived the close in the in-process harness, one leaked fixture per run.
+  // The check is IMMEDIATE on purpose. Polling here keeps the runtime alive long enough for the child
+  // to die on its own, which masked the leak when this assertion was first written: with the wait
+  // removed the test still passed. A close that returns must already mean "the PTY is gone".
+  const stillAlive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  assert.ok(!stillAlive(first.pid), `the PTY (pid ${first.pid}) must be dead when close returns`);
 });
 
 test('TK-08 a handover whose response is lost leaves the session with its owner', opts, async t => {
