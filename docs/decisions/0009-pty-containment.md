@@ -51,3 +51,29 @@ Proposal for review: implement **one host per runtime first**, since it satisfie
 ## What would make me reject this
 
 If the measured crash rate is unchanged with the PTY work in a child — i.e. the crash is in the *runtime's* use of node-pty rather than in node-pty's native code — then the process boundary is in the wrong place and the investigation should say so rather than ship containment that contains nothing.
+
+## Decision taken (2026-11-30): opt-in, revisit on CI data
+
+The child-process host is implemented (`src/pty-host-child.mjs`, `src/pty-host-child-client.js`),
+selectable with `SENTIORA_PTY_HOST=child`, and it passes the entire suite:
+
+| path | full suite | leftover processes |
+| --- | --- | --- |
+| inline (default) | ~155 s | 0 |
+| child process | ~302 s | 0 |
+
+**Owner decision: keep it opt-in for now, and revisit after CI data.** The reasoning, recorded so it
+is not re-litigated: the ~2× suite time is a proxy for a per-keystroke IPC hop that has not been
+measured, and one green run of a synthetic suite is not evidence that the crash is contained.
+
+### The revisit trigger
+
+Flip the default when **both** hold:
+
+1. the `windows-latest` crash signature (`harness op rpc … did not answer`, `Invalid pty`, `3221225477`)
+   has stopped appearing across several pull requests on the inline path — the prediction recorded on
+   #21 after #165; or it still appears and the same signature does **not** appear with
+   `SENTIORA_PTY_HOST=child`;
+2. a measured per-command latency for `terminal.type` through the host is acceptable for interactive use.
+
+The mechanism is reversible with the same environment variable, which is why opt-in is not a commitment.

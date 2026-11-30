@@ -61,6 +61,11 @@ in some configurations) — run `node scripts/patch-node-pty.mjs` once and resta
 reported rather than silent; see
 [`docs/decisions/0010-releases-and-distribution.md`](docs/decisions/0010-releases-and-distribution.md).
 
+**Isolation (opt-in).** `SENTIORA_PTY_HOST=child` runs the native PTY layer in a separate process, so a
+crash there kills the host rather than the runtime and every session it owned reports an exit. It passes
+the whole suite but roughly doubles its runtime (~302 s vs ~155 s), so it is not the default yet. See
+[`docs/decisions/0009-pty-containment.md`](docs/decisions/0009-pty-containment.md).
+
 What works today: the JSON-RPC runtime with terminal sessions, ownership transfer and takeover, the
 authenticated local socket, and the desktop UI run from source. What does not exist yet: an npm
 package, signed Windows installers, `winget`/`brew` packages, and auto-update.
