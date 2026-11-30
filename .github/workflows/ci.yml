@@ -116,22 +116,21 @@ jobs:
       # runtime over stdio and kills servers and children outright, so a failure
       # here must not be ambiguous with a server-suite failure.
       #
-      # SENTIORA_FAULT_FILL=0 skips the two fill-to-limit tests (FI-09, FI-10) on
-      # Windows. Repeatedly filling the registry to its 16-session cap and draining
-      # it kills the host with STATUS_ACCESS_VIOLATION (exit 3221225477) -- issue
-      # #21, a node-pty ConPTY defect that reproduces on unmodified main, and it
-      # needs no external kill; plain fill-and-drain is enough.
+      # #21's acceptance test, run here rather than described: FI-09 and FI-10 are
+      # NO LONGER SKIPPED on Windows.
       #
-      # This gate was originally scoped to windows-latest + node 22, on the evidence
-      # of two occurrences there and none elsewhere. That scoping was wrong and has
-      # been widened: the same crash has now been seen on windows-latest with node
-      # 22 (FI-09, FI-10), windows-latest with node 24 (ST14-05) and windows-11-arm
-      # with node 24 (FI-10). It is a Windows ConPTY defect, not a property of one
-      # runner/node pair, so gating a single cell just moved the failure. Ubuntu and
-      # macOS still run all ten tests.
+      # They were gated because filling the registry to its 16-session cap and
+      # draining it killed the host with STATUS_ACCESS_VIOLATION (3221225477) -- a
+      # node-pty ConPTY defect that reproduced on unmodified main with no external
+      # kill. The gate was widened once (windows-latest node 22, node 24 and
+      # windows-11-arm all showed it) and then removed on 2026-11-30, because the
+      # orphan leak behind the churn was fixed (#161, #165) and the gated tests now
+      # pass 5/5 locally: 10 tests, 0 skipped, 0 failing, no crash lines.
       #
-      # They stay in the suite and run by default locally. Removing this variable
-      # and getting Windows green is the acceptance test for a fix to #21.
+      # This job IS the acceptance test. If FI-09 or FI-10 fails here, the crash is
+      # not fixed on that runner: restore the gate and put the evidence on #21 rather
+      # than leaving a green build that hides it. A suppression is not a fix, and a
+      # red cell is worth more than a gap nobody sees.
       #
       # What still covers capacity on every cell: ST14-12 (a pipelined burst of
       # limit+8 creates cannot register more than the limit) and ST14-03 (a rejected
@@ -143,7 +142,7 @@ jobs:
       # self-contradictory.
       - name: Fault injection tests
         env:
-          SENTIORA_FAULT_FILL: ${{ startsWith(matrix.os, 'windows') && '0' || '1' }}
+          SENTIORA_FAULT_FILL: '1'
         run: npm run test:fault
 
       - name: Diagnostics after failure
@@ -340,10 +339,9 @@ jobs:
           '
 
       # Split the same way the matrix job does, so a failure is attributable to one
-      # layer. test:fault runs all ten tests here: the SENTIORA_FAULT_FILL=0 gate is
-      # Windows-only, because the STATUS_ACCESS_VIOLATION it works around (#21) is a
-      # ConPTY defect. Linux ARM64 filling and draining to the 16-session cap
-      # repeatedly is real evidence, not coverage traded away.
+      # layer. test:fault runs all ten tests on every cell: the SENTIORA_FAULT_FILL=0
+      # gate was removed on 2026-11-30 (#21's acceptance test), so the fill-to-limit
+      # tests now exercise Windows in CI again instead of being skipped there.
       - name: Mocked unit tests
         run: |
           runuser -u sentiora -- env HOME=/home/sentiora bash -c 'set -eu; npm run test:unit'
