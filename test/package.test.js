@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
@@ -42,4 +43,24 @@ test('the package does not ship the tests, the desktop app or the docs tree', ()
   const leaked = files.filter(path =>
     (path.startsWith('test/') || path.startsWith('apps/') || path.startsWith('docs/')) && !allowed.has(path));
   assert.deepEqual(leaked, [], `these should not be in the tarball: ${leaked.slice(0, 5).join(', ')}`);
+});
+
+const runBin = args => spawnSync(process.execPath, [fileURLToPath(new URL('../bin/sentiora.mjs', import.meta.url)), ...args], {
+  encoding: 'utf8',
+});
+
+test('the shipped CLI answers --version with the package version', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const result = runBin(['--version']);
+  assert.equal(result.status, 0, `--version must exit 0: ${result.stderr}`);
+  assert.equal(result.stdout.trim(), pkg.version, '--version must print the version a user would report in a bug');
+});
+
+test('the shipped CLI answers --help without starting the runtime', () => {
+  // A --help that hangs is indistinguishable from a broken install: the runtime would be waiting on
+  // stdin. This is the check that the flag is handled before main() is called.
+  const result = runBin(['--help']);
+  assert.equal(result.status, 0, `--help must exit 0: ${result.stderr}`);
+  assert.match(result.stdout, /sentiora-terminal/, 'help must name the thing');
+  assert.match(result.stdout, /--socket/, 'help must mention the transport flag a user needs');
 });
