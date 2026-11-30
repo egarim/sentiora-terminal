@@ -56,6 +56,11 @@ node src/server.js              # JSON-RPC over stdio
 npm --prefix apps/desktop run dev   # the desktop UI, in a browser
 ```
 
+If `initialize` reports `ptyPatched: false`, the ConPTY patch did not run (npm blocks install scripts
+in some configurations) — run `node scripts/patch-node-pty.mjs` once and restart. The failure is
+reported rather than silent; see
+[`docs/decisions/0010-releases-and-distribution.md`](docs/decisions/0010-releases-and-distribution.md).
+
 What works today: the JSON-RPC runtime with terminal sessions, ownership transfer and takeover, the
 authenticated local socket, and the desktop UI run from source. What does not exist yet: an npm
 package, signed Windows installers, `winget`/`brew` packages, and auto-update.
