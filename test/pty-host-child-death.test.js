@@ -23,5 +23,11 @@ test('when the host process dies, the runtime is told rather than left waiting',
   const result = await exit;
   assert.ok(result.exitCode !== undefined, 'a dead host must produce an exit for each session it owned');
   assert.equal(backend.alive, false, 'the runtime must know the host is gone');
+
+  // Reaping: a host killed with SIGKILL semantics never runs its own cleanup, so its PTY children
+  // are orphaned on Windows by construction (#21). This test creates the condition deliberately, so
+  // it cleans it up deliberately rather than leaving a stray `setInterval` process per run.
+  try { process.kill(child.pid); } catch { /* already gone */ }
+
   await assert.rejects(() => backend.spawn(process.execPath, ['-e', '1'], {}), /pty host is not running/);
 });
