@@ -51,3 +51,32 @@ Every Windows channel except npm ends at **Authenticode signing**. An unsigned M
 4. **Tauri or Electron** — a second toolchain (Rust + MSVC) with a small output, or a large output with one toolchain.
 
 Until 1–4 are answered this record stays *proposed*, and no release workflow is written.
+
+## Packaging hazards found by actually packing it
+
+Stage 1 was rehearsed end to end (pack, install into a clean directory, run real requests). It worked —
+`initialize` answered and `terminal.create` spawned a real PTY — and surfaced two things that matter more
+for distribution than for this repository:
+
+1. **npm blocked the install scripts.** The installation printed `npm warn allow-scripts` for both
+   `sentiora-terminal@0.1.0 (postinstall: node scripts/patch-node-pty.mjs)` and `node-pty@1.1.0`.
+   So a user who installs the package from npm may get an **unpatched node-pty**, and the
+   `AttachConsole failed` behaviour the patch exists to suppress comes back. A published package
+   cannot rely on `postinstall` running.
+2. **That is visible in the run.** The session created through the installed package answered
+   correctly and then node-pty's `conpty_console_list_agent.js` failed on the console list — the
+   same error the patch treats.
+
+### What this implies for Stage 1
+
+The patch has to be applied where it cannot be skipped:
+
+- **runtime application** — patch on first load (`src/pty-backend.js` is already the single entry point,
+  so it is one place), or
+- **a patched dependency** — publish under our own scope with the patch applied, or use a `patch:`/`overrides`
+  mechanism the installer honours, or
+- **document that scripts must be allowed** — weakest: every user must know to pass the right flag, and
+  the failure is silent when they do not.
+
+Whichever is chosen must be verified the same way this was: `npm pack`, install into a clean directory,
+run a session, and check stderr. Packaging that is only tested from the repository is not tested.
