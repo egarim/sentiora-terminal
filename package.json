@@ -3,6 +3,17 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "bin": {
+    "sentiora": "bin/sentiora.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "scripts/patch-node-pty.mjs",
+    "docs/decisions/0010-releases-and-distribution.md",
+    "README.md",
+    "LICENSE"
+  ],
   "engines": {
     "node": ">=22"
   },
