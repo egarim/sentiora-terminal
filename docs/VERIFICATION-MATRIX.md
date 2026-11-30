@@ -38,6 +38,7 @@ self-check.
 | --- | --- | --- | --- | --- | --- | --- |
 | 2026-11-30 | `surface` | win32 arm64 | v24.18.1 | unit 89, native 24, server 129, fault 10, agent 7, desktop 91 | **350 passed, 0 failed, 0 skipped** | first run of `scripts/verify.mjs`, on the T-SEN-01 branch tree |
 | 2026-11-30 | `surface` | win32 arm64 | v24.18.1 | unit 89, native 24, server 129, fault 10, agent 7, desktop 91 | **350 passed, 0 failed, 0 skipped** | **post-merge run on `278c3d6`** (#178), `.github/workflows/` empty — the first verification under the local model |
+| 2026-11-30 | `surface` | win32 arm64 | v24.18.1 | the six suites **plus** `--with-clients` | **350 passed, 0 failed, 0 skipped**; dotnet ok, python ok | run on `3c20ef6` — the complete gate: runtime, contract and client in one command |
 
 ### Client checks
 
