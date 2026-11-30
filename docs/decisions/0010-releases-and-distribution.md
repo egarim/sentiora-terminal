@@ -80,3 +80,17 @@ The patch has to be applied where it cannot be skipped:
 
 Whichever is chosen must be verified the same way this was: `npm pack`, install into a clean directory,
 run a session, and check stderr. Packaging that is only tested from the repository is not tested.
+
+### Decision taken (2026-11-30): report the state, do not trust `postinstall`
+
+`initialize` now returns `ptyPatched: true|false`, read from the installed
+`node-pty/lib/conpty_console_list_agent.js` by `src/pty-backend.js`. It is `false` in this very
+workspace, because install scripts were blocked here too.
+
+Why this and not one of the three options above: it is the only one that is *true under all
+installers*. Runtime patching and a patched dependency both change where the patch comes from, and
+both can still be defeated by a different package manager or a read-only `node_modules`. A reported
+fact cannot: a caller that needs the patch can refuse to run, and one that does not can proceed.
+
+The user-facing instruction stays: run `node scripts/patch-node-pty.mjs` after install if
+`ptyPatched` is false. What changes is that the failure is no longer silent.
