@@ -44,17 +44,16 @@ if (failed !== 0) {
 }
 
 const doc = readFileSync(DOC, 'utf8');
-const claim = /\*\*\d+ passing, 0 failing locally \((\d+) \+ (\d+) skipped on Windows CI/;
+const claim = /\*\*\d+ passing, 0 failing(?:, \d+ skipped)?(?: locally \((\d+) \+ (\d+) skipped on Windows CI)?/;
 if (!claim.test(doc)) {
   console.error('readiness-count: the claim line is not in the shape this script rewrites; update the script and the document together.');
   process.exit(1);
 }
 
-// The skipped figure is CI-only: a local run reports none, because the two skipped cells depend on
-// SENTIORA_FAULT_FILL=0. Deriving it locally would write "0 skipped" and quietly lose the fact.
-const existingSkipped = Number(doc.match(claim)[2]);
-const skippedForDoc = skippedTotal > 0 ? skippedTotal : existingSkipped;
-const wanted = `**${total} passing, 0 failing locally (${total - skippedForDoc} + ${skippedForDoc} skipped on Windows CI`;
+// The SENTIORA_FAULT_FILL=0 gate was removed in #169, so CI no longer skips those two cells and the
+// run's own count is the truth. Preserving an old figure here would keep a suppression in the document
+// that no longer exists in the workflow.
+const wanted = `**${total} passing, 0 failing, ${skippedTotal} skipped`;
 let next = doc.replace(claim, wanted);
 
 // The same line carries a per-suite breakdown, which drifts for the same reason. The order is

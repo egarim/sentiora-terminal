@@ -23,6 +23,7 @@
     "postinstall": "node scripts/patch-node-pty.mjs && node scripts/fix-native-permissions.mjs",
     "patch:node-pty": "node scripts/patch-node-pty.mjs",
     "fix:native-permissions": "node scripts/fix-native-permissions.mjs",
+    "verify": "node scripts/verify.mjs",
     "readiness:count": "node scripts/readiness-count.mjs",
     "readiness:check": "node scripts/readiness-count.mjs --check",
     "test": "npm run test:unit && npm run test:native && npm run test:server && npm run test:fault && npm run test:agent && npm run test:desktop",
