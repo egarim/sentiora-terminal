@@ -141,18 +141,21 @@ The runtime is deliberately model-agnostic. Sentiora supplies perception and act
 
 ### Target platforms
 
-This table says what was **executed**, not what each platform is expected to support. Every count was
-read out of the named CI job's own Node test-runner summary in run
-[`45795716953`](https://github.com/egarim/sentiora-terminal/actions/runs/45795716953), which is
-**17/17 green**; the four runtime suites hold **99** tests.
+This table says what was **executed on a machine we own**, not what each platform is expected to
+support. GitHub Actions is retired (#176), so the record is
+[`docs/VERIFICATION-MATRIX.md`](docs/VERIFICATION-MATRIX.md) — one row per run, naming the machine,
+the command and the counts it printed. Run it with `node scripts/verify.mjs`.
 
-| Platform | Backend | Arch | Verified on | Node | Executed | Skipped |
-| --- | --- | --- | --- | --- | --- | --- |
-| Windows | ConPTY | ARM64 | physical Snapdragon X **and** `windows-11-arm` | 22, 24 | **97 / 99** | 2 |
-| Windows | ConPTY | x64 | `windows-latest` | 22, 24 | **97 / 99** | 2 |
-| Linux | Unix PTY | ARM64 | `ubuntu-24.04-arm`, plus a `debian:bookworm-slim` container as a non-root user with no TTY | 22, 24 | **71 / 99** | 28 |
-| Linux | Unix PTY | x64 | `ubuntu-latest` | 22, 24 | **71 / 99** | 28 |
-| macOS | Unix PTY | Apple Silicon | `macos-latest` | 22, 24 | **71 / 99** | 28 |
+| Platform | Backend | Arch | Machine | Status |
+| --- | --- | --- | --- | --- |
+| Windows | ConPTY | ARM64 | `surface` | **verified** — 350 passed, 0 failed, 0 skipped (2026-11-30) |
+| Windows | ConPTY | x64 | — | **unverified** — no such machine in the factory |
+| Linux | Unix PTY | x64 | `gf75` | **unverified** — machine not yet available |
+| Linux | Unix PTY | ARM64 | — | **unverified** — no such machine in the factory |
+| macOS | Unix PTY | Apple Silicon | `mac-studio` | **unverified** — machine not yet available |
+
+**Unverified means unverified.** Those platforms had CI evidence on hosted runners, which is
+recorded in the history and is no longer being renewed; nothing has been executed on them since.
 | macOS | Unix PTY | Intel | **not verified** — `macos-latest` is arm64 and there is no `macos-13` job | — | — | — |
 
 **The run cited above is green, and the run immediately before it was not.** In run
