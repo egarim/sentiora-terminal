@@ -575,7 +575,7 @@ immediately if the parent closes its output-write copy.
 2. File upstream node-pty issues for: `_conoutSocketWorker` not disposed on natural child exit;
    the `_inSocket` fd leak; and `conpty_console_list_agent` crashing instead of replying, which
    converts every close into a 5 s wait.
-3. Add a job-level `timeout-minutes` to `.github/workflows/ci.yml`. Without it the pre-fix hang
+3. Keep a timeout on every step of `scripts/verify.mjs` (see `docs/VERIFICATION-MATRIX.md`). Without it the pre-fix hang
    consumed 1 h 51 m and would have run to the 6 h limit.
 4. Evaluate `useConptyDll: true`. That branch calls `_inSocket.destroy()` and skips
    `_getConsoleProcessList()` entirely, so it may remove **both** the fd leak and the 5 s tail.

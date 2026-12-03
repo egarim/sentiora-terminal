@@ -161,7 +161,7 @@ machine. **The series is the evidence; the summary is a digest of it.**
 
 ## CI
 
-`.github/workflows/endurance.yml` is **`workflow_dispatch` only**. It never runs on push or
+The endurance workflow was **`workflow_dispatch` only** (removed from verification; see `scripts/verify.mjs` and `docs/VERIFICATION-MATRIX.md`). It never ran on push or
 pull_request: a run occupies a runner for its whole duration, and triggering it per commit would
 bill hours of CI to every review round. Issue #18 requires this separation.
 

@@ -4,6 +4,8 @@ One page answering "how close is this to a stable release", with the evidence fo
 things that are genuinely not done. Measured on `e0d2b6d` (2026-11-28), win32/arm64, Node 24.18.1,
 .NET SDK 10.0.400, Python 3.14.7.
 
+Removal note: `.github/workflows/` no longer runs verification; the entry point is `scripts/verify.mjs` and the record is `docs/VERIFICATION-MATRIX.md`.
+
 ## What is verified
 
 | gate | command | result | enforced by | verified by |
