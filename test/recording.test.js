@@ -522,3 +522,25 @@ test('durable: a host killed with SIGKILL leaves its flushed bytes and an incomp
   assert.equal(replay.data, 'partial');
   assert.equal(replay.complete, false);
 });
+
+test('durable: folder is 0700 and files are 0600, including pre-existing ones', { skip: process.platform === 'win32' }, () => {
+  const mode = f => fs.statSync(f).mode & 0o777;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'durable-mode-'));
+  const dir = path.join(root, 'recordings');
+  const file = path.join(dir, 's.rec');
+  const rec = startDurableRecording({ path: file });
+  rec.write('x');
+  assert.equal(mode(dir), 0o700);
+  assert.equal(mode(file), 0o600);
+  assert.equal(mode(metaPath(file)), 0o600);
+  rec.finalize();
+  assert.equal(mode(metaPath(file)), 0o600);
+  // Loosened by someone else, then reopened: tightened again.
+  fs.chmodSync(dir, 0o755);
+  fs.chmodSync(file, 0o644);
+  fs.chmodSync(metaPath(file), 0o644);
+  startDurableRecording({ path: file }).finalize();
+  assert.equal(mode(dir), 0o700);
+  assert.equal(mode(file), 0o600);
+  assert.equal(mode(metaPath(file)), 0o600);
+});
