@@ -59,6 +59,10 @@ test('AGENT-02 a failed shell is an error, not a session with no child', opts, a
     () => client.create({ command: process.execPath, args: [FIXTURE], cwd: 'Z:/definitely/not/here' }),
     (error) => {
       assert.match(error.message, /Invalid cwd|Session failed to start|Cannot create process|Session observation timed out/);
+      // POSIX forkpty would defer a bad cwd to the forked child, so the runtime now refuses
+      // it before anything is spawned. Windows already answered `Invalid cwd` and keeps that
+      // message unchanged; only the POSIX refusal names the reason.
+      if (process.platform !== 'win32') assert.match(error.message, /does not exist/);
       return true;
     },
   );
