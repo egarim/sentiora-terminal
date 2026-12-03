@@ -1,7 +1,7 @@
 # 0010 — Releases and distribution
 
 - **Status:** proposed 2026-11-30. No decision taken; the owner's answers to the questions at the end are required before any release work starts.
-- **Context:** nothing is publishable today. `package.json` is `"private": true` with no `bin` and no `files`; `apps/desktop` is a private Vite app with no `src-tauri` or Electron; `.github/workflows/ci.yml` has no release job; `clients/dotnet` and `clients/python` carry no package metadata. The only supported way to run the runtime is a git clone and `npm ci`.
+- **Context:** nothing is publishable today. `package.json` is `"private": true` with no `bin` and no `files`; `apps/desktop` is a private Vite app with no `src-tauri` or Electron; there is no release job; `clients/dotnet` and `clients/python` carry no package metadata. The only supported way to run the runtime is a git clone and `npm ci`.
 
 ## The question this answers
 
