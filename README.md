@@ -371,15 +371,15 @@ The integration is tracked in [Creatura #101](https://github.com/egarim/creatura
 
 ## Roadmap
 
-- [ ] Native PTY runtime and synchronized headless screen perception
-- [ ] Session lifecycle, revision tracking, input ownership and bounded history
-- [ ] Versioned JSON-RPC protocol and deterministic interactive fixture
-- [ ] Cross-platform CI and native integration tests
-- [ ] C# SDK and contract tests
-- [ ] Creatura real and simulated terminal worlds
-- [ ] MCP server and Python SDK
-- [ ] Browser-based human takeover
-- [ ] Authenticated remote sessions and distributed execution
+- [x] Native PTY runtime and synchronized headless screen perception — `src/pty-host.js`, proven by `test/native.test.js`
+- [x] Session lifecycle, revision tracking, input ownership and bounded history — `src/session.js`, proven by `test/session.test.js`
+- [x] Versioned JSON-RPC protocol and deterministic interactive fixture — `src/server.js`, `test/fixtures/interactive.mjs`, proven by `test/server.test.js`
+- [ ] Cross-platform CI and native integration tests — missing: no Linux or macOS run recorded in `docs/VERIFICATION-MATRIX.md` (only Windows has one), and no CI workflow by design
+- [x] C# SDK and contract tests — `clients/dotnet/Sentiora.Client/SentioraClient.cs`, `clients/dotnet/Sentiora.ContractCheck/Program.cs`
+- [ ] Creatura real and simulated terminal worlds — missing: the World adapter is not in this repository (tracked in Creatura #102)
+- [x] MCP server and Python SDK — `packages/mcp-server/index.mjs` with `test/mcp-server.test.js`, `clients/python/sentiora_client.py` with `test/python-client.test.js`
+- [ ] Browser-based human takeover — missing: only a design exists in `docs/security/takeover-design.md`, no takeover capability is implemented
+- [ ] Authenticated remote sessions and distributed execution — missing: only a threat model exists in `docs/security/remote-transport-threat-model.md`, no remote transport is implemented
 
 ## Security and responsible automation
 
