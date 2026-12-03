@@ -202,6 +202,9 @@ holds the raw terminal bytes only; metadata sits beside it in `<path>.meta.json`
 - **Permissions:** recordings can contain secrets, so the folder is created `0700` and the data and
   metadata files `0600`, with the mode set at creation (not afterwards). An existing folder or file
   is tightened to those modes when opened. Windows has no POSIX modes; the mode test skips there.
+- **Symbolic links:** if the data path, the metadata path or the folder is a symbolic link, start
+  fails with a clear error before anything is opened, emptied or chmod'ed: the link's target keeps its
+  content and mode. The data file is opened with `O_NOFOLLOW` and truncated only after a successful open.
 
 Covered by the `durable:` tests in `test/recording.test.js`.
 
