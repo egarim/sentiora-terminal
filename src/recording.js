@@ -302,3 +302,110 @@ export async function replayRecording({ events, cols, rows, Terminal, scrollback
     terminal.dispose();
   }
 }
+
+// ---------------------------------------------------------------------------------
+// Durable recordings: session output streamed to disk as it happens.
+//
+// The ring above is bounded memory; this is the copy that survives the host. Every
+// chunk is appended with a synchronous write, so once write() returns the bytes are
+// in the OS and a SIGKILL of the host cannot lose them. The data file holds the raw
+// terminal bytes and nothing else, so replaying it is feeding it to an emulator.
+// Metadata lives beside it in `<path>.meta.json`, and is written as incomplete at
+// start: a host that dies never gets to say it finished, and "complete" is only ever
+// set by finalize(). A recording that overflowed its ring stays incomplete for good,
+// because the in-memory view lost chunks even though the file kept them.
+
+import fs from 'node:fs';
+import { createHash } from 'node:crypto';
+
+export const metaPath = path => `${path}.meta.json`;
+
+function writeMeta(path, meta) {
+  const tmp = `${metaPath(path)}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(meta));
+  fs.renameSync(tmp, metaPath(path));
+}
+
+export class DurableRecording {
+  #fd;
+  #hash = createHash('sha256');
+  #meta;
+
+  // ringCapacity is counted in chunks: the number of chunks the live ring holds before
+  // it starts dropping the oldest. Exceeding it marks the recording overflowed.
+  constructor({ path, ringCapacity = 1024, now = defaultNow } = {}) {
+    if (typeof path !== 'string' || !path) throw Error('Invalid recording path');
+    if (!Number.isInteger(ringCapacity) || ringCapacity < 1) throw Error('Invalid ring capacity');
+    this.path = path;
+    this.ringCapacity = ringCapacity;
+    this.#fd = fs.openSync(path, 'w');
+    this.chunks = 0;
+    this.bytes = 0;
+    this.finalized = false;
+    this.#meta = { complete: false, overflow: false, contentHash: null, bytes: 0, chunks: 0, ringCapacity, startedAt: now() };
+    writeMeta(path, this.#meta);
+  }
+
+  get overflow() { return this.#meta.overflow; }
+  get metadata() { return { ...this.#meta }; }
+
+  write(data) {
+    if (this.finalized) throw Error('Recording is finalized');
+    const buffer = Buffer.isBuffer(data) ? data : Buffer.from(String(data), 'utf8');
+    fs.writeSync(this.#fd, buffer);
+    this.#hash.update(buffer);
+    this.chunks += 1;
+    this.bytes += buffer.length;
+    if (this.chunks > this.ringCapacity && !this.#meta.overflow) {
+      this.#meta.overflow = true;
+      // Persisted at once: a host killed after overflowing must not look merely cut short.
+      writeMeta(this.path, this.#meta);
+    }
+  }
+
+  // Idempotent. An overflowed recording is closed and hashed but never complete.
+  finalize() {
+    if (this.finalized) return this.metadata;
+    this.finalized = true;
+    fs.closeSync(this.#fd);
+    this.#meta = {
+      ...this.#meta,
+      complete: !this.#meta.overflow,
+      contentHash: this.#hash.digest('hex'),
+      bytes: this.bytes,
+      chunks: this.chunks,
+    };
+    writeMeta(this.path, this.#meta);
+    return this.metadata;
+  }
+}
+
+export const startDurableRecording = options => new DurableRecording(options);
+
+// Reads a durable recording back. `complete` is only true when the metadata says so
+// AND the bytes on disk still hash to what finalize recorded, so a truncated or edited
+// file is not reported as complete.
+export function readDurableRecording(path) {
+  const data = fs.readFileSync(path);
+  let meta = null;
+  try { meta = JSON.parse(fs.readFileSync(metaPath(path), 'utf8')); } catch { /* missing or torn: incomplete */ }
+  const actualHash = createHash('sha256').update(data).digest('hex');
+  const hashMatches = Boolean(meta) && meta.contentHash === actualHash;
+  return {
+    data,
+    metadata: { ...(meta ?? {}), complete: Boolean(meta?.complete) && !meta.overflow && hashMatches, overflow: Boolean(meta?.overflow), contentHash: meta?.contentHash ?? null },
+    hashMatches,
+  };
+}
+
+// Replays a durable recording: returns exactly the recorded bytes, whether the
+// recording is complete, and -- when an emulator is supplied -- the screen they
+// reconstruct, via replayRecording, so file replay and live replay share one path.
+export async function replayFromFile(path, { Terminal, cols = 80, rows = 24, scrollback = SESSION_SCROLLBACK } = {}) {
+  const { data, metadata } = readDurableRecording(path);
+  const result = { data: data.toString('utf8'), bytes: data, complete: metadata.complete, overflow: metadata.overflow, metadata };
+  if (Terminal) {
+    result.screen = await replayRecording({ events: [{ kind: 'output', data: data.toString('base64') }], cols, rows, Terminal, scrollback });
+  }
+  return result;
+}
