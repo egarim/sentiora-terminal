@@ -6,7 +6,7 @@
  * machine we own, and the result is recorded in `docs/VERIFICATION-MATRIX.md` — because a claim
  * about what was executed is only useful if someone wrote down which machine executed it.
  *
- *   node scripts/verify.mjs                 runtime suites
+ *   node scripts/verify.mjs                 runs `npm test`, PASS/FAIL per check
  *   node scripts/verify.mjs --with-clients  also the .NET contract check and the Python self-check
  *   node scripts/verify.mjs --json          machine-readable summary, for recording a matrix row
  *
@@ -57,10 +57,10 @@ const run = (label, command, { optional = false } = {}) => {
   });
 
   if (!asJson) {
-    const mark = pass ? 'ok  ' : 'FAIL';
     const counts = passes.length ? ` (${sum(passes)} passed, ${sum(fails)} failed, ${sum(skips)} skipped)` : '';
-    process.stdout.write(`${mark} ${label.padEnd(34)} ${String(ms).padStart(7)} ms${counts}\n`);
-    if (!pass) process.stdout.write(`${output.split('\n').filter(l => /not ok|✖|Error/.test(l)).slice(0, 12).join('\n')}\n`);
+    process.stdout.write(`${pass ? 'PASS' : 'FAIL'} ${label}${pass ? ` ${ms} ms${counts}` : ''}\n`);
+    // Detail is indented so the only line starting with `FAIL ` is the one naming the check.
+    if (!pass) process.stdout.write(`${output.split('\n').filter(l => /not ok|✖|Error/.test(l)).slice(0, 12).map(l => `  ${l}`).join('\n')}\n`);
   }
 
   if (!pass && !optional) {
@@ -106,12 +106,15 @@ if (!asJson) {
 
 // The same suites `ci.yml`'s matrix job ran, in the same order, so a comparison with a historical CI
 // run is meaningful. The desktop e2e (Playwright) needs browsers and is deliberately excluded.
-run('unit', 'npm run test:unit');
-run('native', 'npm run test:native');
-run('server', 'npm run test:server');
-run('fault', 'npm run test:fault');
-run('agent', 'npm run test:agent');
-run('desktop', 'npm run test:desktop');
+// The check is the project's post-install `npm test`, which already chains those suites. Nothing here
+// installs anything: dependencies must already be in place. `--check name=command` (repeatable)
+// replaces the default, which is how the failure reporting is tested.
+const custom = process.argv.slice(2).filter(a => a.startsWith('--check=')).map(a => a.slice('--check='.length));
+if (custom.length === 0) custom.push('npm test=npm test');
+for (const spec of custom) {
+  const at = spec.indexOf('=');
+  run(spec.slice(0, at), spec.slice(at + 1));
+}
 
 if (withClients) {
   if (existsSync(`${ROOT}clients/dotnet/Sentiora.ContractCheck`)) {
@@ -127,6 +130,8 @@ if (!asJson) {
   const passed = summary.steps.reduce((a, s) => a + s.passed, 0);
   const failed = summary.steps.reduce((a, s) => a + s.failed, 0);
   const skipped = summary.steps.reduce((a, s) => a + s.skipped, 0);
-  process.stdout.write(`\nVERIFIED: ${passed} passed, ${failed} failed, ${skipped} skipped on ${env.platform}/${env.arch}\n`);
+  const checks = summary.steps.length;
+  process.stdout.write(`\n${passed} passed, ${failed} failed, ${skipped} skipped on ${env.platform}/${env.arch}\n`);
+  process.stdout.write(`All checks passed (${checks} ${checks === 1 ? 'check' : 'checks'})\n`);
 }
 process.exit(0);
