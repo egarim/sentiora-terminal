@@ -354,11 +354,19 @@ function openOwnerOnly(file) {
   return fd;
 }
 
+// A sticky directory (/tmp, /var/tmp) is shared by design and is not the recording's to
+// tighten: as an ordinary user the chmod fails and refuses the recording, and as root it would
+// lock every other user out of /tmp. The file inside it is still 0600, which is what protects
+// the bytes; only folders that belong to the recordings are made 0700.
+const isSticky = dir => {
+  try { return (fs.statSync(dir).mode & 0o1000) !== 0; } catch { return false; }
+};
+
 function ensureRecordingDir(file) {
   const dir = pathDirname(file);
   refuseSymlink(dir);
   fs.mkdirSync(dir, { recursive: true, mode: RECORDING_DIR_MODE });
-  fs.chmodSync(dir, RECORDING_DIR_MODE);
+  if (!isSticky(dir)) fs.chmodSync(dir, RECORDING_DIR_MODE);
 }
 
 function writeMeta(path, meta) {
