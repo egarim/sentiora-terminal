@@ -247,6 +247,14 @@ async function createSessionInner(p){
     try{usableCwd=statSync(cwd).isDirectory();}catch{}
     if(!usableCwd)throw Error('Invalid cwd');
     if(isAbsolute(command)&&!win32Executable(command))throw Error('Invalid command');
+  }else{
+    // POSIX forkpty defers chdir/exec failures to the forked child, so spawn() returns a
+    // pid for a cwd that does not exist and the caller is handed a session whose child is
+    // already dead -- AGENT-02 requires an error, not a session with no child. Decidable
+    // here, before anything is spawned. Windows keeps its own refusal above unchanged.
+    let usableCwd=false;
+    try{usableCwd=statSync(cwd).isDirectory();}catch{}
+    if(!usableCwd)throw Error('Invalid cwd: working directory does not exist');
   }
   // A parent edge (issue #35) is decided before anything is spawned, like the cwd and the
   // command: an unknown parent must not leave a child process behind. The capability travels
