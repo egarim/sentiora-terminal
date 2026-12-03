@@ -316,13 +316,34 @@ export async function replayRecording({ events, cols, rows, Terminal, scrollback
 // because the in-memory view lost chunks even though the file kept them.
 
 import fs from 'node:fs';
+import { dirname as pathDirname } from 'node:path';
 import { createHash } from 'node:crypto';
 
 export const metaPath = path => `${path}.meta.json`;
 
+// Recordings hold raw terminal output, which can carry passwords and tokens, so they are
+// owner-only: the folder 0700, each file 0600. The mode is passed at creation so there is
+// no window in which a file exists with the umask's default, and an existing folder or
+// file is tightened when opened, since a previous run or another tool may have made it.
+export const RECORDING_DIR_MODE = 0o700;
+export const RECORDING_FILE_MODE = 0o600;
+
+function openOwnerOnly(file) {
+  const fd = fs.openSync(file, 'w', RECORDING_FILE_MODE);
+  fs.fchmodSync(fd, RECORDING_FILE_MODE);
+  return fd;
+}
+
+function ensureRecordingDir(file) {
+  const dir = pathDirname(file);
+  fs.mkdirSync(dir, { recursive: true, mode: RECORDING_DIR_MODE });
+  fs.chmodSync(dir, RECORDING_DIR_MODE);
+}
+
 function writeMeta(path, meta) {
   const tmp = `${metaPath(path)}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(meta));
+  const fd = openOwnerOnly(tmp);
+  try { fs.writeSync(fd, JSON.stringify(meta)); } finally { fs.closeSync(fd); }
   fs.renameSync(tmp, metaPath(path));
 }
 
@@ -338,7 +359,8 @@ export class DurableRecording {
     if (!Number.isInteger(ringCapacity) || ringCapacity < 1) throw Error('Invalid ring capacity');
     this.path = path;
     this.ringCapacity = ringCapacity;
-    this.#fd = fs.openSync(path, 'w');
+    ensureRecordingDir(path);
+    this.#fd = openOwnerOnly(path);
     this.chunks = 0;
     this.bytes = 0;
     this.finalized = false;

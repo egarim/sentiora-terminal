@@ -199,6 +199,10 @@ holds the raw terminal bytes only; metadata sits beside it in `<path>.meta.json`
   exact bytes as `data`, `complete`, `overflow`, and, given an emulator, the reconstructed `screen`
   through the same `replayRecording` path as live replay.
 
+- **Permissions:** recordings can contain secrets, so the folder is created `0700` and the data and
+  metadata files `0600`, with the mode set at creation (not afterwards). An existing folder or file
+  is tightened to those modes when opened. Windows has no POSIX modes; the mode test skips there.
+
 Covered by the `durable:` tests in `test/recording.test.js`.
 
 ## Guarantees, and the test that holds each one
