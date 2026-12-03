@@ -206,7 +206,41 @@ holds the raw terminal bytes only; metadata sits beside it in `<path>.meta.json`
   fails with a clear error before anything is opened, emptied or chmod'ed: the link's target keeps its
   content and mode. The data file is opened with `O_NOFOLLOW` and truncated only after a successful open.
 
+- **Shared sticky folders** (`/tmp`, `/var/tmp`) are left as they are: they are shared by design, an
+  ordinary user cannot chmod them, and root must not lock everyone else out of `/tmp`. The file in
+  them is still `0600`.
+
 Covered by the `durable:` tests in `test/recording.test.js`.
+
+### `terminal.create { recordFile }` — a session that keeps its recording on disk (T-SEN-07)
+
+```jsonc
+{"jsonrpc":"2.0","id":1,"method":"terminal.create",
+ "params":{"command":"/bin/sh","args":["-c","printf 'hello\\n'"],"recordFile":"/tmp/sentiora-rec-1"}}
+{"jsonrpc":"2.0","id":1,"result":{"sessionId":"…","owner":"…","recording":"/tmp/sentiora-rec-1", …}}
+```
+
+- `recordFile` must be an absolute path (`Invalid recordFile` otherwise). The recording is started
+  after every other create check and **before the child is spawned**, so the file exists, `0600`,
+  before any command runs, and a create refused for another reason leaves nothing on disk.
+- Every PTY chunk is written to the file as it arrives, before the emulator renders it, so the file
+  is readable with `readDurableRecording(file)` while the session runs (`complete: false`).
+- The recording is finalized (`complete: true`) when the child exits, after the output chain has
+  drained, or when the session is closed. A runtime killed with SIGKILL never finalizes: its bytes up
+  to the kill stay on disk and the recording stays incomplete.
+- A symbolic link at `recordFile` (or its metadata path, or its folder) refuses the create before
+  anything is spawned or written through the link.
+- The file keeps every chunk, so the chunk-count `overflow` does not apply to a session recording;
+  the session's in-memory ring still truncates by `recordBytes` and reports that on the stream.
+- A disk write that fails is counted on the session (`durableError`), not thrown: the session and the
+  host keep running, and the recording is never finalized, so it cannot be read back as complete.
+- Without `recordFile`, `recording` is `null` and nothing is written to disk.
+
+Tests: `T-SEN-07-01`..`07` in `test/server.test.js` (end to end through the stdio runtime and a real
+PTY; POSIX only, as the commands use `stty -onlcr` so `\n` reaches the file unchanged), and the
+`T-SEN-07` fake-PTY tests in `test/session.test.js`. Mutations, each reverted: removing the
+symbolic-link refusal and `O_NOFOLLOW` fails `T-SEN-07-05`; removing the sticky-folder guard fails the
+`durable: a sticky shared folder` test. Builder-verified only.
 
 ## Guarantees, and the test that holds each one
 
@@ -241,9 +275,9 @@ rather than skipping either, because silently ignoring an event produces a plaus
 
 ## Limits, stated rather than discovered later
 
-- **The runtime does not persist anything.** A recording lives in the host's memory and dies with it.
-  Retaining evidence is the consumer's job: call `terminal.recording` and store the result. That is
-  deliberate — the runtime has no filesystem side effects beyond what it is told to spawn.
+- **The runtime persists nothing unless told to.** The ring lives in the host's memory and dies with
+  it. A session created with `recordFile` also streams its output to that file (above); without it,
+  retaining evidence is the consumer's job: call `terminal.recording` and store the result.
 - **A truncated recording loses colour that scrolled into the dropped prefix.** The boundary snapshot
   is screen *text*, so replay after a truncation reproduces the visible characters but not the
   attributes of the part that was dropped. An untruncated recording replays byte-exactly, colour
@@ -281,7 +315,8 @@ rather than skipping either, because silently ignoring an event produces a plaus
   rendered snapshots. The bridge already negotiates `outputModes`, so switching is a capability check
   rather than a rewrite, but it is a separate change with its own UI consequences and is not bundled
   here.
-- **Disk persistence, redaction, and a playback tool.** Out of scope for the runtime.
+- **Redaction and a playback tool.** Out of scope for the runtime. Disk persistence is opt-in per
+  session through `recordFile`.
 
 ## Cross-session messages — `terminal.post` and `terminal.mailbox`
 

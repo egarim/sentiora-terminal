@@ -582,3 +582,16 @@ test('durable: a symbolic link as the folder is refused and the target folder ke
   assert.equal(mode(real), 0o755);
   assert.deepEqual(fs.readdirSync(real), []);
 });
+
+test('durable: a sticky shared folder such as /tmp is not tightened, and the file is still 0600', { skip: process.platform === 'win32' }, () => {
+  const mode = f => fs.statSync(f).mode & 0o7777;
+  const shared = fs.mkdtempSync(path.join(os.tmpdir(), 'durable-sticky-'));
+  fs.chmodSync(shared, 0o1777);
+  const file = path.join(shared, 'sentiora-rec-1');
+  const rec = startDurableRecording({ path: file });
+  rec.write('x');
+  rec.finalize();
+  assert.equal(mode(shared), 0o1777, 'a shared sticky folder must keep its mode');
+  assert.equal(mode(file), 0o600);
+  assert.equal(mode(metaPath(file)), 0o600);
+});

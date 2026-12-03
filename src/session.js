@@ -44,13 +44,17 @@ export class Session {
     // instead of long-polling -- a busy loop for as long as the child stays quiet.
     // It also gives a recording a defined starting state to replay from.
     this.recording.recordSnapshot(this.screenSnapshot());
+    // The on-disk copy (T-SEN-07), opened by the caller before the child was spawned so the
+    // file exists, owner-only, before any command runs. Null when the caller asked for none.
+    this.durable=options.durable??null;
+    this.durableError=null;
     this.subscriptions=[
       // A rejected emulator write must not poison `pending`: observe(), input(),
       // wait(), resize() and close() all await it, so one bad chunk would make the
       // session permanently unobservable and -- because close() awaits it too --
       // unclosable, stranding its registry slot (issue #14). The failure is counted
       // rather than swallowed so a caller can see that output was dropped.
-      pty.onData(data=>{if(!this.closed) this.pending=this.pending
+      pty.onData(data=>{this.writeDurable(data);if(!this.closed) this.pending=this.pending
         .then(()=>new Promise(resolve=>terminal.write(data,resolve)))
         // Recorded only once the emulator has accepted the chunk, and not on the
         // error path. That ordering is what keeps the acceptance criterion true: a
@@ -60,7 +64,9 @@ export class Session {
         // observe(). renderErrors already reports what was dropped.
         .then(()=>{if(this.state==='spawned')this.state='operational';this.recording.recordOutput(data);},error=>{this.renderErrors++;this.lastRenderError={code:error?.code??null,message:error?.message??String(error)};})
         .then(()=>this.changed())}),
-      pty.onExit(exit=>{this.exit=exit;if(this.state!=='released')this.state='exited';this.recording.recordExit(exit);this.changed();}),
+      // Finalized only once the write chain has drained, so the chunks the child printed just
+      // before exiting are already on disk when the recording is declared complete.
+      pty.onExit(exit=>{this.exit=exit;if(this.state!=='released')this.state='exited';this.recording.recordExit(exit);this.pending=this.pending.then(()=>this.finalizeDurable());this.changed();}),
       terminal.onData(data=>{if(!this.closed&&!this.exit)pty.write(data);})
     ];
     const guard=this.guardInputSocket();
@@ -86,6 +92,20 @@ export class Session {
     const onError=error=>{this.writeErrors++;this.lastWriteError={code:error?.code??null,message:error?.message??String(error)};this.changed();};
     socket.on('error',onError);
     return {dispose:()=>{socket.removeListener('error',onError);}};
+  }
+  // Written straight from the PTY, before the emulator sees the chunk: a synchronous write is
+  // what makes the bytes survive a SIGKILL of the host, and a chunk the emulator rejects is
+  // still output the child produced. A failed write (disk full, say) is recorded rather than
+  // thrown -- it must not take the session, or the host, down with it -- and the recording is
+  // abandoned unfinalized, so it can never be read back as complete.
+  writeDurable(data){
+    const durable=this.durable;
+    if(!durable||durable.finalized||this.durableError)return;
+    try{durable.write(data);}catch(error){this.durableError=error?.message??String(error);}
+  }
+  finalizeDurable(){
+    if(!this.durable||this.durable.finalized||this.durableError)return;
+    try{this.durable.finalize();}catch(error){this.durableError=error?.message??String(error);}
   }
   changed(){this.revision++;this.lastActivity=Date.now();for(const wake of this.waiters)wake();}
   // Synchronous screen read. observe() is this plus a wait for the write chain, and
@@ -284,6 +304,9 @@ try{this.pty.kill();}catch(error){this.noteCloseError(error);}
   }
     }catch(error){this.noteCloseError(error);}finally{clearTimeout(timer);}
     for(const s of this.subscriptions){try{s.dispose();}catch(error){this.noteCloseError(error);}}
+    // A session closed before its child exited still ends its recording here: every byte the
+    // child produced up to the close is on disk, and nothing more can arrive.
+    this.finalizeDurable();
     // The emulator is disposed but its buffer stays readable, and observing a
     // released session is a supported contract: a caller can still inspect the
     // last screen without keeping the session open. Do not add a `closed` guard to
