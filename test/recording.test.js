@@ -431,3 +431,154 @@ test('REC-23 replay matches the live emulator after scrolling and then growing t
   assert.equal(replayed.rows, 8, 'the recorded resize must be applied');
   assert.equal(replayed.screen, expected, 'replay must match the live screen after scroll-then-grow');
 });
+
+// ---- Durable recordings (T-SEN-02) ----
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { startDurableRecording, readDurableRecording, replayFromFile, metaPath } from '../src/recording.js';
+
+const tmpFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'durable-rec-')), 'session.rec');
+const readMeta = file => JSON.parse(fs.readFileSync(metaPath(file), 'utf8'));
+
+test('durable: bytes are on disk before finalize, then metadata is complete with the SHA-256', () => {
+  const file = tmpFile();
+  const rec = startDurableRecording({ path: file });
+  rec.write('abc');
+  rec.write('def');
+  assert.equal(fs.readFileSync(file, 'utf8'), 'abcdef');
+  assert.equal(readMeta(file).complete, false);
+  rec.finalize();
+  assert.equal(fs.readFileSync(file, 'utf8'), 'abcdef');
+  const meta = readMeta(file);
+  assert.equal(meta.complete, true);
+  assert.equal(meta.contentHash, createHash('sha256').update('abcdef').digest('hex'));
+  assert.equal(readDurableRecording(file).metadata.complete, true);
+});
+
+test('durable: replay of a completed recording returns the exact bytes and the same screen', async () => {
+  const file = tmpFile();
+  const rec = startDurableRecording({ path: file });
+  rec.write('hello\r\n');
+  rec.finalize();
+  const replay = await replayFromFile(file, { Terminal, cols: 20, rows: 4 });
+  assert.equal(replay.data, 'hello\r\n');
+  assert.equal(replay.complete, true);
+  const live = await replayRecording({ events: [{ kind: 'output', data: Buffer.from('hello\r\n').toString('base64') }], cols: 20, rows: 4, Terminal });
+  assert.deepEqual(replay.screen, live);
+  assert.equal(replay.screen.screen.split('\n')[0], 'hello');
+});
+
+test('durable: ring capacity 4 with chunks a..e overflows and never becomes complete', async () => {
+  const file = tmpFile();
+  const rec = startDurableRecording({ path: file, ringCapacity: 4 });
+  for (const c of ['a', 'b', 'c', 'd']) rec.write(c);
+  assert.equal(rec.overflow, false);
+  rec.write('e');
+  assert.equal(rec.overflow, true);
+  rec.finalize();
+  const meta = readMeta(file);
+  assert.equal(meta.complete, false);
+  assert.equal(meta.overflow, true);
+  const replay = await replayFromFile(file);
+  assert.equal(replay.data, 'abcde');
+  assert.equal(replay.complete, false);
+  assert.equal(replay.overflow, true);
+});
+
+test('durable: a tampered file is not reported complete', () => {
+  const file = tmpFile();
+  const rec = startDurableRecording({ path: file });
+  rec.write('abc');
+  rec.finalize();
+  fs.appendFileSync(file, 'x');
+  assert.equal(readDurableRecording(file).metadata.complete, false);
+});
+
+test('durable: a host killed with SIGKILL leaves its flushed bytes and an incomplete recording', async () => {
+  const file = tmpFile();
+  const modulePath = fileURLToPath(new URL('../src/recording.js', import.meta.url));
+  const script = `import(${JSON.stringify(modulePath)}).then(m => {
+    const rec = m.startDurableRecording({ path: ${JSON.stringify(file)} });
+    rec.write('partial');
+    process.stdout.write('ready\\n');
+    setInterval(() => {}, 1000);
+  });`;
+  const child = spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const exited = new Promise(resolve => child.on('exit', (code, signal) => resolve(signal)));
+  await new Promise((resolve, reject) => {
+    child.on('error', reject);
+    child.stdout.on('data', d => { if (String(d).includes('ready')) resolve(); });
+  });
+  child.kill('SIGKILL');
+  assert.equal(await exited, 'SIGKILL');
+  const read = readDurableRecording(file);
+  assert.equal(read.data.toString('utf8'), 'partial');
+  assert.equal(read.metadata.complete, false);
+  const replay = await replayFromFile(file);
+  assert.equal(replay.data, 'partial');
+  assert.equal(replay.complete, false);
+});
+
+test('durable: folder is 0700 and files are 0600, including pre-existing ones', { skip: process.platform === 'win32' }, () => {
+  const mode = f => fs.statSync(f).mode & 0o777;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'durable-mode-'));
+  const dir = path.join(root, 'recordings');
+  const file = path.join(dir, 's.rec');
+  const rec = startDurableRecording({ path: file });
+  rec.write('x');
+  assert.equal(mode(dir), 0o700);
+  assert.equal(mode(file), 0o600);
+  assert.equal(mode(metaPath(file)), 0o600);
+  rec.finalize();
+  assert.equal(mode(metaPath(file)), 0o600);
+  // Loosened by someone else, then reopened: tightened again.
+  fs.chmodSync(dir, 0o755);
+  fs.chmodSync(file, 0o644);
+  fs.chmodSync(metaPath(file), 0o644);
+  startDurableRecording({ path: file }).finalize();
+  assert.equal(mode(dir), 0o700);
+  assert.equal(mode(file), 0o600);
+  assert.equal(mode(metaPath(file)), 0o600);
+});
+
+test('durable: a symbolic link as the recording path is refused and nothing is touched', { skip: process.platform === 'win32' }, () => {
+  const mode = f => fs.statSync(f).mode & 0o777;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'durable-link-'));
+  const victim = path.join(root, 'victim.txt');
+  fs.writeFileSync(victim, 'precious');
+  fs.chmodSync(victim, 0o644);
+  const link = path.join(root, 'link.rec');
+  fs.symlinkSync(victim, link);
+  assert.throws(() => startDurableRecording({ path: link }), /symbolic link/);
+  assert.equal(fs.readFileSync(victim, 'utf8'), 'precious');
+  assert.equal(mode(victim), 0o644);
+  assert.equal(fs.existsSync(metaPath(link)), false);
+});
+
+test('durable: a symbolic link as the metadata path is refused and its target kept', { skip: process.platform === 'win32' }, () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'durable-metalink-'));
+  const victim = path.join(root, 'victim.txt');
+  fs.writeFileSync(victim, 'precious');
+  const file = path.join(root, 's.rec');
+  fs.symlinkSync(victim, metaPath(file));
+  assert.throws(() => startDurableRecording({ path: file }), /symbolic link/);
+  assert.equal(fs.readFileSync(victim, 'utf8'), 'precious');
+  assert.equal(fs.existsSync(file), false);
+});
+
+test('durable: a symbolic link as the folder is refused and the target folder keeps its mode', { skip: process.platform === 'win32' }, () => {
+  const mode = f => fs.statSync(f).mode & 0o777;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'durable-dirlink-'));
+  const real = path.join(root, 'real');
+  fs.mkdirSync(real, { mode: 0o755 });
+  fs.chmodSync(real, 0o755);
+  const linkDir = path.join(root, 'linkdir');
+  fs.symlinkSync(real, linkDir);
+  assert.throws(() => startDurableRecording({ path: path.join(linkDir, 's.rec') }), /symbolic link/);
+  assert.equal(mode(real), 0o755);
+  assert.deepEqual(fs.readdirSync(real), []);
+});

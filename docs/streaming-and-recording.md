@@ -180,6 +180,34 @@ ring is what lets a watcher attach late and resync, so it cannot be lazy. The co
 `recordBytes` per session — 1 MiB by default — which a host running at the 16-session cap should
 budget for. Setting `recordBytes` lower is the lever.
 
+## Durable recordings — output on disk as it happens
+
+`src/recording.js` also streams session output to a file, so a recording survives the host.
+`startDurableRecording({ path, ringCapacity })` creates the file; each `write(chunk)` is a
+synchronous append, so bytes are on disk when it returns, before any `finalize()`. The data file
+holds the raw terminal bytes only; metadata sits beside it in `<path>.meta.json`.
+
+- **Start:** metadata is written with `complete: false`. A host killed by SIGKILL never finalizes,
+  so its recording stays incomplete and its flushed bytes stay readable.
+- **`finalize()`:** closes the file and records `contentHash` (SHA-256 of the bytes) and
+  `complete: true`.
+- **Overflow:** `ringCapacity` counts chunks. Writing more than that sets `overflow: true`
+  (persisted immediately). The file keeps every byte and can be replayed, but `complete` is never
+  `true` for an overflowed recording.
+- **Reading:** `readDurableRecording(path)` reports `complete` only if the metadata says so and the
+  bytes still hash to `contentHash`. `replayFromFile(path, { Terminal, cols, rows })` returns the
+  exact bytes as `data`, `complete`, `overflow`, and, given an emulator, the reconstructed `screen`
+  through the same `replayRecording` path as live replay.
+
+- **Permissions:** recordings can contain secrets, so the folder is created `0700` and the data and
+  metadata files `0600`, with the mode set at creation (not afterwards). An existing folder or file
+  is tightened to those modes when opened. Windows has no POSIX modes; the mode test skips there.
+- **Symbolic links:** if the data path, the metadata path or the folder is a symbolic link, start
+  fails with a clear error before anything is opened, emptied or chmod'ed: the link's target keeps its
+  content and mode. The data file is opened with `O_NOFOLLOW` and truncated only after a successful open.
+
+Covered by the `durable:` tests in `test/recording.test.js`.
+
 ## Guarantees, and the test that holds each one
 
 | #27 acceptance criterion | Test |
