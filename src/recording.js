@@ -328,14 +328,35 @@ export const metaPath = path => `${path}.meta.json`;
 export const RECORDING_DIR_MODE = 0o700;
 export const RECORDING_FILE_MODE = 0o600;
 
+const isSymlink = file => {
+  try { return fs.lstatSync(file).isSymbolicLink(); } catch { return false; }
+};
+
+function refuseSymlink(file) {
+  if (isSymlink(file)) throw Error(`Refusing to record through a symbolic link: ${file}`);
+}
+
+// A path that is a shortcut to another file is refused before anything is touched: the
+// file is opened with O_NOFOLLOW and truncated only after the open succeeded, so a link
+// can neither empty its target nor have the target's permissions changed.
 function openOwnerOnly(file) {
-  const fd = fs.openSync(file, 'w', RECORDING_FILE_MODE);
-  fs.fchmodSync(fd, RECORDING_FILE_MODE);
+  refuseSymlink(file);
+  const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | (fs.constants.O_NOFOLLOW ?? 0);
+  const fd = fs.openSync(file, flags, RECORDING_FILE_MODE);
+  try {
+    if (!fs.fstatSync(fd).isFile()) throw Error(`Recording path is not a regular file: ${file}`);
+    fs.ftruncateSync(fd, 0);
+    fs.fchmodSync(fd, RECORDING_FILE_MODE);
+  } catch (error) {
+    fs.closeSync(fd);
+    throw error;
+  }
   return fd;
 }
 
 function ensureRecordingDir(file) {
   const dir = pathDirname(file);
+  refuseSymlink(dir);
   fs.mkdirSync(dir, { recursive: true, mode: RECORDING_DIR_MODE });
   fs.chmodSync(dir, RECORDING_DIR_MODE);
 }
@@ -359,7 +380,9 @@ export class DurableRecording {
     if (!Number.isInteger(ringCapacity) || ringCapacity < 1) throw Error('Invalid ring capacity');
     this.path = path;
     this.ringCapacity = ringCapacity;
+    refuseSymlink(path);
     ensureRecordingDir(path);
+    refuseSymlink(metaPath(path));
     this.#fd = openOwnerOnly(path);
     this.chunks = 0;
     this.bytes = 0;

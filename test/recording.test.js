@@ -544,3 +544,41 @@ test('durable: folder is 0700 and files are 0600, including pre-existing ones', 
   assert.equal(mode(file), 0o600);
   assert.equal(mode(metaPath(file)), 0o600);
 });
+
+test('durable: a symbolic link as the recording path is refused and nothing is touched', { skip: process.platform === 'win32' }, () => {
+  const mode = f => fs.statSync(f).mode & 0o777;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'durable-link-'));
+  const victim = path.join(root, 'victim.txt');
+  fs.writeFileSync(victim, 'precious');
+  fs.chmodSync(victim, 0o644);
+  const link = path.join(root, 'link.rec');
+  fs.symlinkSync(victim, link);
+  assert.throws(() => startDurableRecording({ path: link }), /symbolic link/);
+  assert.equal(fs.readFileSync(victim, 'utf8'), 'precious');
+  assert.equal(mode(victim), 0o644);
+  assert.equal(fs.existsSync(metaPath(link)), false);
+});
+
+test('durable: a symbolic link as the metadata path is refused and its target kept', { skip: process.platform === 'win32' }, () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'durable-metalink-'));
+  const victim = path.join(root, 'victim.txt');
+  fs.writeFileSync(victim, 'precious');
+  const file = path.join(root, 's.rec');
+  fs.symlinkSync(victim, metaPath(file));
+  assert.throws(() => startDurableRecording({ path: file }), /symbolic link/);
+  assert.equal(fs.readFileSync(victim, 'utf8'), 'precious');
+  assert.equal(fs.existsSync(file), false);
+});
+
+test('durable: a symbolic link as the folder is refused and the target folder keeps its mode', { skip: process.platform === 'win32' }, () => {
+  const mode = f => fs.statSync(f).mode & 0o777;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'durable-dirlink-'));
+  const real = path.join(root, 'real');
+  fs.mkdirSync(real, { mode: 0o755 });
+  fs.chmodSync(real, 0o755);
+  const linkDir = path.join(root, 'linkdir');
+  fs.symlinkSync(real, linkDir);
+  assert.throws(() => startDurableRecording({ path: path.join(linkDir, 's.rec') }), /symbolic link/);
+  assert.equal(mode(real), 0o755);
+  assert.deepEqual(fs.readdirSync(real), []);
+});
