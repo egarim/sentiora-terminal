@@ -165,3 +165,23 @@ test('AGENT-07 a supervisor takes the keyboard over and the agent is told', asyn
   // The agent cannot: it is told it was displaced, not that its token was wrong.
   await assert.rejects(client.sendLine(session, 'sneaky'), /Ownership lost|ownership/i);
 });
+
+test('T-SEN-08-A1 runToExit runs a command line to its end and returns its evidence', opts, async t => {
+  const client = await AgentClient.connect();
+  t.after(async () => { await client.dispose(); });
+  assert.equal(client.info.run, 1, 'initialize advertises terminal.run');
+
+  const result = await client.runToExit('node test/fixtures/run-success.mjs');
+  assert.equal(result.exitCode, 0);
+  assert.match(result.plainText, /RUN_SUCCESS/);
+  assert.match(result.finalScreen, /RUN_SUCCESS/);
+
+  const failed = await client.runToExit('node test/fixtures/run-fail.mjs');
+  assert.equal(failed.exitCode, 7);
+
+  await assert.rejects(
+    () => client.runToExit('node test/fixtures/run-sleep.mjs', { timeoutMs: 1000 }),
+    error => error.method === 'terminal.run' && /timed out/.test(error.message),
+  );
+  assert.deepEqual(await client.list(), [], 'a run leaves no session behind');
+});

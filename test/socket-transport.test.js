@@ -297,6 +297,35 @@ test('AUTH-05 the socket cannot create sessions or move authority', async t => {
   }
 });
 
+test('AUTH-05b a delegated token cannot run a command, whatever its scopes (T-SEN-08)', async t => {
+  const endpoint = endpointPath();
+  const runtime = await startRuntime({ socket: endpoint });
+  const marker = join(tmpdir(), `sentiora-run-marker-${randomUUID()}`);
+  t.after(async () => { await runtime.stop(); await cleanupEndpoint(endpoint); await rm(marker, { force: true }); });
+  await waitForEndpoint(endpoint);
+  const session = await runtime.create();
+  const grant = await runtime.call('terminal.grant', {
+    sessionId: session.sessionId, owner: session.owner,
+    scopes: ['admin', 'observe', 'input', 'mailbox', 'record'], ttlMs: 60000,
+  });
+
+  const client = await connect(endpoint);
+  t.after(() => client.end());
+  client.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { token: grant.token } });
+  await client.next();
+
+  // Spawned directly, so the refusal is the only thing between this request and the marker file.
+  client.send({ jsonrpc: '2.0', id: 2, method: 'terminal.run', params: {
+    command: NODE, args: ['-e', `require('fs').writeFileSync(${JSON.stringify(marker)}, 'ran')`],
+  } });
+  const response = await client.next();
+  assert.equal(response.result, undefined, 'a delegated run must not answer a result');
+  assert.equal(response.error.code, -32001);
+  assert.match(response.error.message, /not available to a delegated token: terminal\.run/);
+  await new Promise(resolve => setTimeout(resolve, 500));
+  await assert.rejects(import('node:fs/promises').then(fs => fs.access(marker)), 'the command must never have run');
+});
+
 test('AUTH-10b a socket token cannot cancel another client request', async t => {
   const endpoint = endpointPath();
   const runtime = await startRuntime({ socket: endpoint });

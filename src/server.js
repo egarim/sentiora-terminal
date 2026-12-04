@@ -6,9 +6,9 @@ import xterm from '@xterm/headless';
 import {createInterface} from 'node:readline';
 import {randomBytes} from 'node:crypto';
 import {existsSync,realpathSync,statSync} from 'node:fs';
-import {isAbsolute} from 'node:path';
+import {isAbsolute,resolve as resolvePath} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {Session,dimensions} from './session.js';
+import {Session,dimensions,plainTextOf} from './session.js';
 import {sessionEnv,envValidationError} from './env.js';
 import {SESSION_SCROLLBACK,startDurableRecording} from './recording.js';
 import {TokenStore} from './tokens.js';
@@ -321,7 +321,57 @@ async function createSessionInner(p){
       new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Session observation timed out')),CREATE_OBSERVE_GRACE_MS);}),
     ]);
   }catch(e){await record.rollback();throw e;}finally{clearTimeout(timer);}
-  return {result,commit:()=>record.commit(),rollback:()=>record.rollback()};
+  return {result,session:s,commit:()=>record.commit(),rollback:()=>record.rollback()};
+}
+// terminal.run (T-SEN-08): one command, run to its end in a fresh session, answered with its
+// evidence -- exit code, plain text, final screen and, when asked for, the recording file.
+// The session is never registered: no owner token leaves the runtime, nothing can type into it,
+// and it is gone when the answer is. It still holds a slot while it runs, through the same
+// in-flight accounting a create uses, so a caller cannot run past SESSION_LIMIT.
+export const RUN_TIMEOUT_DEFAULT_MS=60000;
+export const RUN_TIMEOUT_MAX_MS=60*60*1000;
+const RUN_TIMED_OUT=-32002;
+// A command without args is a command line, and a command line is the shell's to parse. With
+// args it is spawned directly, exactly as terminal.create would.
+function runCommandLine(command){
+  if(process.platform==='win32')return {command:process.env.ComSpec||'cmd.exe',args:['/d','/s','/c',command]};
+  return {command:'/bin/sh',args:['-c',command]};
+}
+async function runToExit(p){
+  const {command,args,timeoutMs=RUN_TIMEOUT_DEFAULT_MS,recordFile,cwd=process.cwd()}=p;
+  if(typeof command!=='string'||!command)throw Error('Invalid command');
+  if(!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>RUN_TIMEOUT_MAX_MS)throw Error('Invalid timeoutMs');
+  // Relative to the run's own cwd, unlike terminal.create: a run is one command line, and a
+  // recording beside it is the natural place to ask for it. The answer names the path as given.
+  if(recordFile!==undefined&&(typeof recordFile!=='string'||!recordFile))throw Error('Invalid recordFile');
+  if(typeof cwd!=='string')throw Error('Invalid cwd');
+  const spawned=args===undefined?runCommandLine(command):{command,args};
+  // Only what a run may set is forwarded: no parent edge, no takeover, no input recording --
+  // nothing types into a run, so there would be nothing to record.
+  const created=await createSession({
+    command:spawned.command,args:spawned.args,cwd,cols:p.cols,rows:p.rows,env:p.env,conptyDll:p.conptyDll,
+    ...(recordFile===undefined?{}:{recordFile:resolvePath(cwd,recordFile)}),
+  });
+  const s=created.session;
+  try{
+    const deadline=Date.now()+timeoutMs;
+    while(!s.exit&&!s.closed){
+      const remaining=deadline-Date.now();
+      if(remaining<=0)throw Object.assign(Error(`terminal.run timed out after ${timeoutMs}ms`),{code:RUN_TIMED_OUT});
+      await s.wait(s.revision,remaining);
+    }
+    if(!s.exit)throw Error('Session closed before the command exited');
+    // The write chain carries the last chunks and, after them, the recording's finalize.
+    const observation=await s.observe();
+    return {
+      exitCode:s.exit.exitCode,signal:s.exit.signal??null,
+      plainText:plainTextOf(s.terminal),finalScreen:observation.screen,
+      recordFile:recordFile??null,
+      ...(s.durableError?{recordError:s.durableError}:{}),
+    };
+  }finally{
+    await created.rollback();
+  }
 }
 // deferred is required rather than defaulted: a create pushed into a throwaway
 // array is a session no caller can ever commit or roll back, which is precisely the
@@ -350,8 +400,12 @@ export async function dispatch(method,p,deferred,auth=null){
   // issue #27, so a client can feature-detect it instead of probing for an Unknown
   // method error. Additive: protocolVersion stays 1 because nothing existing
   // changed shape.
-  if(method==='initialize')return {protocolVersion:1,platform:process.platform,arch:process.arch,conptyDll:conptyDllDefault,ptyPatched,stream:1,recording:1,mailbox:1};
+  if(method==='initialize')return {protocolVersion:1,platform:process.platform,arch:process.arch,conptyDll:conptyDllDefault,ptyPatched,stream:1,recording:1,mailbox:1,run:1};
   if(method==='terminal.create'){const created=await createSession(p);deferred.push(created);return created.result;}
+  // Nothing deferred: the run's session is already gone when its answer is written, so a lost
+  // answer strands nothing. A run spawns a process, so it is deliberately absent from
+  // SCOPE_FOR_METHOD: a delegated token, whatever its scopes, was refused above (AUTH-05b).
+  if(method==='terminal.run')return runToExit(p);
   if(method==='terminal.list'){
   // The list is observation: a token without `observe` must not read it. #95 found this returning the
   // session's screen to an `input` token -- a regression against the transport #94 removed, where the
