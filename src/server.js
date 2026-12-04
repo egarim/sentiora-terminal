@@ -403,7 +403,8 @@ export async function dispatch(method,p,deferred,auth=null){
   if(method==='initialize')return {protocolVersion:1,platform:process.platform,arch:process.arch,conptyDll:conptyDllDefault,ptyPatched,stream:1,recording:1,mailbox:1,run:1};
   if(method==='terminal.create'){const created=await createSession(p);deferred.push(created);return created.result;}
   // Nothing deferred: the run's session is already gone when its answer is written, so a lost
-  // answer strands nothing.
+  // answer strands nothing. A run spawns a process, so it is deliberately absent from
+  // SCOPE_FOR_METHOD: a delegated token, whatever its scopes, was refused above (AUTH-05b).
   if(method==='terminal.run')return runToExit(p);
   if(method==='terminal.list'){
   // The list is observation: a token without `observe` must not read it. #95 found this returning the
