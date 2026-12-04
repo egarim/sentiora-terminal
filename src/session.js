@@ -7,6 +7,20 @@ const CLOSE_GRACE_MS = 2000;
 export function dimensions(cols,rows) {
   if (!Number.isInteger(cols)||!Number.isInteger(rows)||cols<2||cols>300||rows<2||rows>150) throw Error('Invalid dimensions');
 }
+// The whole buffer -- scrollback and screen -- as the emulator rendered it, so escapes are
+// interpreted rather than stripped by pattern and an overwrite by a bare `\r` leaves only what
+// was left on the line. A soft-wrapped row continues its line; every real line ends `\r\n`.
+// Bounded by SESSION_SCROLLBACK: output that scrolled past it is in the recording, not here.
+export function plainTextOf(terminal){
+  const b=terminal.buffer.active,lines=[];
+  for(let i=0;i<b.length;i++){
+    const line=b.getLine(i);if(!line)continue;
+    const text=line.translateToString(true);
+    if(line.isWrapped&&lines.length)lines[lines.length-1]+=text;else lines.push(text);
+  }
+  while(lines.length&&lines[lines.length-1]==='')lines.pop();
+  return lines.length?lines.join('\r\n')+'\r\n':'';
+}
 // A blocked wait holds a timer and a closure for as long as it lives. A connection that is destroyed
 // leaves its waits running (#109: 1,280 waiters with 0 connections), so the set is bounded here as
 // well as in the transport -- the session is the thing that actually accumulates them.

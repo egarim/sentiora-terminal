@@ -188,6 +188,32 @@ class SentioraClient:
             child_mailbox=observation.get("childMailbox"),
         )
 
+    def run_to_exit(
+        self,
+        command: str,
+        args: Optional[Iterable[str]] = None,
+        cwd: Optional[str] = None,
+        env: Optional[dict] = None,
+        timeout_ms: Optional[int] = None,
+        record_file: Optional[str] = None,
+    ) -> dict:
+        """Runs one command to its end in a fresh session (terminal.run) and returns its evidence:
+        exitCode, signal, plainText, finalScreen and recordFile. A command line without `args` is
+        parsed by the shell. Raises SentioraError ('... timed out ...') past `timeout_ms`."""
+        params: dict[str, Any] = {"command": command}
+        if args is not None:
+            params["args"] = list(args)
+        if cwd is not None:
+            params["cwd"] = cwd
+        if env is not None:
+            params["env"] = env
+        if timeout_ms is not None:
+            params["timeoutMs"] = timeout_ms
+        if record_file is not None:
+            params["recordFile"] = record_file
+        # The run may legitimately outlast the default request timeout.
+        return self.request("terminal.run", params, timeout=((timeout_ms or 60000) / 1000.0) + self._timeout)
+
     def observe(self, session: SessionHandle) -> dict:
         return self.request("terminal.observe", {"sessionId": session.session_id})
 
