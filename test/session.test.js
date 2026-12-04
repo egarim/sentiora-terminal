@@ -41,3 +41,23 @@ test('T-SEN-07 exit finalizes the durable recording as complete, with every byte
 test('T-SEN-07 close of a running session finalizes its durable recording',async()=>{const file=durableFile();const {s,output}=durableFixture({durable:startDurableRecording({path:file})});output('partial');await s.close();const r=readDurableRecording(file);assert.equal(r.data.toString(),'partial');assert.equal(r.metadata.complete,true);});
 test('T-SEN-07 a failed disk write is recorded, not thrown, and the recording never reads complete',async()=>{const file=durableFile();const durable=startDurableRecording({path:file});const {s,output,exit}=durableFixture({durable});durable.write=()=>{throw Error('ENOSPC: no space left on device');};output('lost');assert.match(s.durableError,/ENOSPC/);exit({exitCode:0});await s.observe();await s.close();assert.equal(readDurableRecording(file).metadata.complete,false);});
 test('T-SEN-07 a session without a durable recording has none',async()=>{const {s,output,exit}=durableFixture();assert.equal(s.durable,null);output('x');exit({exitCode:0});await s.observe();await s.close();});
+
+// T-SEN-08: terminal.run's plainText is read from the emulator, not stripped by pattern. Driven
+// with the same bytes test/fixtures/run-escapes.mjs prints, as a PTY delivers them (`\n` -> `\r\n`),
+// so the rendering is proven without needing a PTY.
+test('T-SEN-08-U1 plainTextOf interprets escapes, resolves carriage returns and ends every line with \\r\\n', async () => {
+  const { Terminal } = (await import('@xterm/headless')).default;
+  const { plainTextOf } = await import('../src/session.js');
+  const terminal = new Terminal({ cols: 20, rows: 6, scrollback: 100, allowProposedApi: true });
+  const bytes = '\x1b[31mred\x1b[0m \x1b[1;32mgreen\x1b[0m\r\nprogress 10%\rprogress 100%\r\n'
+    + 'a line long enough to wrap past twenty columns\r\n' + Array.from({ length: 8 }, (_, i) => `row${i}\r\n`).join('');
+  await new Promise(resolve => terminal.write(bytes, resolve));
+  const text = plainTextOf(terminal);
+  terminal.dispose();
+  assert.equal(text.includes('\x1b'), false);
+  assert.equal(/\r(?!\n)/.test(text), false);
+  assert.equal(/(?<!\r)\n/.test(text), false);
+  // Scrolled-off lines are kept, a soft wrap is not a line break, and trailing blank rows are dropped.
+  assert.equal(text, 'red green\r\nprogress 100%\r\na line long enough to wrap past twenty columns\r\n'
+    + Array.from({ length: 8 }, (_, i) => `row${i}\r\n`).join(''));
+});
