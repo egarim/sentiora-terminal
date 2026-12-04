@@ -314,12 +314,36 @@ export async function replayRecording({ events, cols, rows, Terminal, scrollback
 // start: a host that dies never gets to say it finished, and "complete" is only ever
 // set by finalize(). A recording that overflowed its ring stays incomplete for good,
 // because the in-memory view lost chunks even though the file kept them.
+//
+// The metadata also says what was recorded (T-SEN-09): the command and its args, the
+// working folder, when it started and ended (ISO 8601), and the exit code. Every one of
+// those fields is always present -- `null` when unknown -- so a reader can tell "the
+// process was killed by a signal" (exitCode null) from "this file predates the field".
 
 import fs from 'node:fs';
 import { dirname as pathDirname } from 'node:path';
 import { createHash } from 'node:crypto';
 
-export const metaPath = path => `${path}.meta.json`;
+export const META_SUFFIX = '.meta.json';
+export const metaPath = path => `${path}${META_SUFFIX}`;
+// The data path a path names: a `.meta.json` path is read as the recording it describes,
+// so a recording can be handed around by either of its two files.
+export const dataPath = path => path.endsWith(META_SUFFIX) ? path.slice(0, -META_SUFFIX.length) : path;
+
+const isoTime = (value, name) => {
+  if (value === undefined || value === null) return null;
+  const date = new Date(value);
+  if (typeof value !== 'string' && typeof value !== 'number') throw Error(`Invalid ${name}`);
+  if (Number.isNaN(date.getTime())) throw Error(`Invalid ${name}`);
+  return typeof value === 'string' ? value : date.toISOString();
+};
+// An exit code is an integer or null (killed by a signal, or never seen); anything else is
+// refused rather than stored, since the metadata is read back as evidence.
+const exitCodeOf = value => {
+  if (value === undefined || value === null) return null;
+  if (!Number.isInteger(value)) throw Error('Invalid exitCode');
+  return value;
+};
 
 // Recordings hold raw terminal output, which can carry passwords and tokens, so they are
 // owner-only: the folder 0700, each file 0600. The mode is passed at creation so there is
@@ -380,12 +404,18 @@ export class DurableRecording {
   #fd;
   #hash = createHash('sha256');
   #meta;
+  #now;
 
   // ringCapacity is counted in chunks: the number of chunks the live ring holds before
   // it starts dropping the oldest. Exceeding it marks the recording overflowed.
-  constructor({ path, ringCapacity = 1024, now = defaultNow } = {}) {
+  // command, args and cwd describe what is being recorded; startedAt defaults to now.
+  constructor({ path, ringCapacity = 1024, now = defaultNow, command = null, args = [], cwd = null, startedAt } = {}) {
     if (typeof path !== 'string' || !path) throw Error('Invalid recording path');
     if (!Number.isInteger(ringCapacity) || ringCapacity < 1) throw Error('Invalid ring capacity');
+    if (command !== null && typeof command !== 'string') throw Error('Invalid command');
+    if (!Array.isArray(args) || args.some(a => typeof a !== 'string')) throw Error('Invalid args');
+    if (cwd !== null && typeof cwd !== 'string') throw Error('Invalid cwd');
+    const started = isoTime(startedAt ?? now(), 'startedAt');
     this.path = path;
     this.ringCapacity = ringCapacity;
     refuseSymlink(path);
@@ -395,12 +425,16 @@ export class DurableRecording {
     this.chunks = 0;
     this.bytes = 0;
     this.finalized = false;
-    this.#meta = { complete: false, overflow: false, contentHash: null, bytes: 0, chunks: 0, ringCapacity, startedAt: now() };
+    this.#now = now;
+    this.#meta = {
+      complete: false, overflow: false, contentHash: null, bytes: 0, chunks: 0, ringCapacity,
+      command, args: [...args], cwd, startedAt: started, endedAt: null, exitCode: null,
+    };
     writeMeta(path, this.#meta);
   }
 
   get overflow() { return this.#meta.overflow; }
-  get metadata() { return { ...this.#meta }; }
+  get metadata() { return { ...this.#meta, args: [...this.#meta.args] }; }
 
   write(data) {
     if (this.finalized) throw Error('Recording is finalized');
@@ -417,12 +451,19 @@ export class DurableRecording {
   }
 
   // Idempotent. An overflowed recording is closed and hashed but never complete.
-  finalize() {
+  // exitCode is null when the process was killed by a signal or had not exited; endedAt
+  // defaults to now. Both are validated before the file is closed, so a bad value leaves
+  // the recording open rather than finalized with half its metadata.
+  finalize({ exitCode = null, endedAt } = {}) {
     if (this.finalized) return this.metadata;
+    const code = exitCodeOf(exitCode);
+    const ended = isoTime(endedAt ?? this.#now(), 'endedAt');
     this.finalized = true;
     fs.closeSync(this.#fd);
     this.#meta = {
       ...this.#meta,
+      endedAt: ended,
+      exitCode: code,
       complete: !this.#meta.overflow,
       contentHash: this.#hash.digest('hex'),
       bytes: this.bytes,
@@ -437,16 +478,30 @@ export const startDurableRecording = options => new DurableRecording(options);
 
 // Reads a durable recording back. `complete` is only true when the metadata says so
 // AND the bytes on disk still hash to what finalize recorded, so a truncated or edited
-// file is not reported as complete.
+// file is not reported as complete. `path` may name the data file or its `.meta.json`.
+// What was recorded -- command, args, cwd, startedAt, endedAt, exitCode -- is returned at
+// the top level and in `metadata`, each `null` when the file does not say, never omitted.
 export function readDurableRecording(path) {
-  const data = fs.readFileSync(path);
+  const file = dataPath(path);
+  const data = fs.readFileSync(file);
   let meta = null;
-  try { meta = JSON.parse(fs.readFileSync(metaPath(path), 'utf8')); } catch { /* missing or torn: incomplete */ }
+  try { meta = JSON.parse(fs.readFileSync(metaPath(file), 'utf8')); } catch { /* missing or torn: incomplete */ }
+  if (meta === null || typeof meta !== 'object' || Array.isArray(meta)) meta = null;
   const actualHash = createHash('sha256').update(data).digest('hex');
   const hashMatches = Boolean(meta) && meta.contentHash === actualHash;
+  const described = {
+    command: typeof meta?.command === 'string' ? meta.command : null,
+    args: Array.isArray(meta?.args) && meta.args.every(a => typeof a === 'string') ? meta.args : null,
+    cwd: typeof meta?.cwd === 'string' ? meta.cwd : null,
+    startedAt: meta?.startedAt ?? null,
+    endedAt: meta?.endedAt ?? null,
+    exitCode: Number.isInteger(meta?.exitCode) ? meta.exitCode : null,
+  };
   return {
     data,
-    metadata: { ...(meta ?? {}), complete: Boolean(meta?.complete) && !meta.overflow && hashMatches, overflow: Boolean(meta?.overflow), contentHash: meta?.contentHash ?? null },
+    path: file,
+    ...described,
+    metadata: { ...(meta ?? {}), ...described, complete: Boolean(meta?.complete) && !meta.overflow && hashMatches, overflow: Boolean(meta?.overflow), contentHash: meta?.contentHash ?? null },
     hashMatches,
   };
 }

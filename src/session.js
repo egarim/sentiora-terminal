@@ -117,9 +117,13 @@ export class Session {
     if(!durable||durable.finalized||this.durableError)return;
     try{durable.write(data);}catch(error){this.durableError=error?.message??String(error);}
   }
+  // The exit code goes into the metadata (T-SEN-09); a child ended by a signal, or a session
+  // closed before its child exited, records null rather than a code it never returned.
   finalizeDurable(){
     if(!this.durable||this.durable.finalized||this.durableError)return;
-    try{this.durable.finalize();}catch(error){this.durableError=error?.message??String(error);}
+    const exit=this.exit;
+    const exitCode=exit&&!exit.signal&&Number.isInteger(exit.exitCode)?exit.exitCode:null;
+    try{this.durable.finalize({exitCode});}catch(error){this.durableError=error?.message??String(error);}
   }
   changed(){this.revision++;this.lastActivity=Date.now();for(const wake of this.waiters)wake();}
   // Synchronous screen read. observe() is this plus a wait for the write chain, and

@@ -212,6 +212,37 @@ holds the raw terminal bytes only; metadata sits beside it in `<path>.meta.json`
 
 Covered by the `durable:` tests in `test/recording.test.js`.
 
+### What a recording says it recorded (T-SEN-09)
+
+`startDurableRecording({ path, command, args, cwd, startedAt })` and `finalize({ exitCode, endedAt })`
+add six fields to `<path>.meta.json`, always present, `null` when unknown:
+
+```json
+{"command":"bash","args":["-lc","echo hi"],"cwd":"/tmp",
+ "startedAt":"2026-12-01T10:00:00.000Z","endedAt":"2026-12-01T10:00:01.000Z","exitCode":0, …}
+```
+
+- `startedAt` / `endedAt` are ISO 8601 and default to now. `startedAt` was previously epoch
+  milliseconds; a numeric value in an older file is still returned as it is.
+- `exitCode` is an integer or `null`: `null` while running, for a child ended by a signal, and for a
+  session closed before its child exited. A non-integer is refused and the recording stays open.
+- `terminal.create { recordFile }` fills `command`, `args` and `cwd` from the create parameters and
+  the exit code from the child's exit; the data file and its stream format are unchanged.
+- `readDurableRecording(path)` accepts the data path or its `.meta.json` and returns the six fields
+  both at the top level and in `metadata`, `null` rather than omitted, including for files written
+  before this change.
+
+`node src/replay.js <recording or recording.meta.json> [--cols N] [--rows N]` prints the command line,
+folder, times, exit code and status, then the final screen rebuilt by `replayFromFile` (80x24 unless
+given, since the size is not in the metadata; trailing blank rows dropped). Exit code 0 printed,
+1 unreadable, 2 usage. Fixture: `test/fixtures/replay/basic` (marked `-text` so a checkout cannot
+change the hashed bytes).
+
+Tests: `T-SEN-09-01`..`10` in `test/recording.test.js`, and the two `T-SEN-09` fake-PTY tests in
+`test/session.test.js`. Mutations, each reverted: returning `exitCode` only when it is an integer
+(omitting `null`) fails `T-SEN-09-06`; dropping the signal check in `Session.finalizeDurable` fails
+`T-SEN-09 a session ended by a signal…`. Builder-verified only.
+
 ### `terminal.create { recordFile }` — a session that keeps its recording on disk (T-SEN-07)
 
 ```jsonc
