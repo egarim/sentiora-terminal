@@ -618,3 +618,151 @@ test('TK-08 a handover whose response is lost leaves the session with its owner'
   );
   await api.close(sessionId, retried.result.owner);
 });
+
+// ---------------------------------------------------------------------------------
+// T-SEN-07: terminal.create with recordFile keeps the session's output on disk.
+// Driven through the real stdio runtime, because the SIGKILL criterion is about the
+// runtime process dying, and the others should be proven on the same path a client uses.
+// POSIX only, like the durable symlink tests in test/recording.test.js: the commands use
+// /bin/sh with `stty -onlcr`, so the PTY passes `\n` through instead of rewriting it to
+// `\r\n` and the bytes on disk can be compared with what the command printed.
+const posixOnly = { ...opts, skip: process.platform === 'win32' };
+const { readDurableRecording, metaPath } = await import('../src/recording.js');
+const fsT7 = await import('node:fs');
+const osT7 = await import('node:os');
+const pathT7 = await import('node:path');
+const recordDir = () => fsT7.mkdtempSync(pathT7.join(osT7.tmpdir(), 'sentiora-rec-'));
+const sh = (script, extra) => ({ command: '/bin/sh', args: ['-c', `stty -onlcr; ${script}`], cols: 60, rows: 20, ...extra });
+
+// A runtime that is always taken down, and a request helper that returns the response.
+function recordRuntime(t) {
+  const rt = startRuntime();
+  let id = 0;
+  t.after(async () => {
+    if (rt.child.exitCode === null && rt.child.signalCode === null) { rt.child.stdin.end(); await rt.exited(); }
+  });
+  return {
+    rt,
+    async call(method, params) { const n = ++id; rt.write(rpcLine(n, method, params)); return rt.wait(n); },
+  };
+}
+async function until(predicate, what, timeout = 20000) {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    const value = predicate();
+    if (value) return value;
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise(r => setTimeout(r, 50));
+  }
+}
+const readOrNull = file => { try { return readDurableRecording(file); } catch { return null; } };
+
+test('T-SEN-07-01 recordFile is returned as recording, and the file is 0600 before the command runs', posixOnly, async t => {
+  const file = pathT7.join(recordDir(), 'sentiora-rec-1');
+  const { call } = recordRuntime(t);
+  // The command itself reports the file's mode: it runs after spawn, so a file that only
+  // appeared later -- or appeared with the umask's mode -- would print something else.
+  const created = await call('terminal.create', {
+    command: process.execPath, args: ['-e', `const fs=require('fs');process.stdout.write('mode='+(fs.statSync(${JSON.stringify(file)}).mode&0o777).toString(8)+'\\n');setTimeout(()=>{},30000)`],
+    cols: 60, rows: 20, recordFile: file,
+  });
+  assert.ok(created.result, JSON.stringify(created.error));
+  assert.equal(created.result.recording, file);
+  assert.equal(fsT7.statSync(file).mode & 0o777, 0o600);
+  await until(() => readOrNull(file)?.data.toString().includes('mode='), 'the command output');
+  assert.match(readDurableRecording(file).data.toString(), /mode=600\r?\n/);
+  await call('terminal.close', { sessionId: created.result.sessionId, owner: created.result.owner });
+});
+
+test('T-SEN-07-02 output is on disk while the session runs, and not yet complete', posixOnly, async t => {
+  const file = pathT7.join(recordDir(), 'running.rec');
+  const { call } = recordRuntime(t);
+  const created = await call('terminal.create', sh('printf "hello\\n"; sleep 30', { recordFile: file }));
+  assert.ok(created.result, JSON.stringify(created.error));
+  await until(() => readOrNull(file)?.data.length >= 6, 'hello on disk');
+  const read = readDurableRecording(file);
+  assert.equal(read.data.toString('utf8'), 'hello\n');
+  assert.equal(read.metadata.complete, false);
+  const observed = await call('terminal.observe', { sessionId: created.result.sessionId });
+  assert.equal(observed.result.running, true, 'the session must still be running when the recording is read');
+  await call('terminal.close', { sessionId: created.result.sessionId, owner: created.result.owner });
+});
+
+test('T-SEN-07-03 a session that exits normally leaves every byte and a complete recording', posixOnly, async t => {
+  const file = pathT7.join(recordDir(), 'exited.rec');
+  const { call } = recordRuntime(t);
+  const created = await call('terminal.create', sh('printf "hello\\n"; printf "world\\n"; exit 0', { recordFile: file }));
+  assert.ok(created.result, JSON.stringify(created.error));
+  const read = await until(() => { const r = readOrNull(file); return r?.metadata.complete ? r : null; }, 'a complete recording');
+  assert.equal(read.data.toString('utf8'), 'hello\nworld\n');
+  assert.equal(read.metadata.complete, true);
+  assert.equal(read.hashMatches, true);
+  const observed = await call('terminal.observe', { sessionId: created.result.sessionId });
+  assert.equal(observed.result.running, false);
+  assert.equal(observed.result.exit?.exitCode, 0);
+});
+
+test('T-SEN-07-04 a runtime killed with SIGKILL mid-output leaves its bytes and an incomplete recording', posixOnly, async t => {
+  const file = pathT7.join(recordDir(), 'killed.rec');
+  const { rt, call } = recordRuntime(t);
+  const created = await call('terminal.create', sh('i=0; while :; do echo line$i; i=$((i+1)); sleep 0.02; done', { recordFile: file }));
+  assert.ok(created.result, JSON.stringify(created.error));
+  t.after(() => reap(created.result.pid));
+  await until(() => readOrNull(file)?.data.toString().includes('line5\n'), 'output in flight');
+  const exited = new Promise(resolve => rt.child.once('exit', (code, signal) => resolve(signal)));
+  rt.child.kill('SIGKILL');
+  assert.equal(await exited, 'SIGKILL');
+  const read = readDurableRecording(file);
+  const text = read.data.toString('utf8');
+  // Everything the child printed up to the kill, in order, and nothing invented: consecutive
+  // lines from line0, the last possibly cut mid-line.
+  assert.ok(text.startsWith('line0\nline1\nline2\nline3\nline4\nline5\n'), JSON.stringify(text.slice(0, 80)));
+  const lines = text.split('\n');
+  lines.slice(0, -1).forEach((line, i) => assert.equal(line, `line${i}`));
+  assert.equal(read.metadata.complete, false);
+  assert.equal(read.hashMatches, false, 'a killed runtime never wrote a content hash');
+});
+
+test('T-SEN-07-05 a symbolic link as recordFile is refused and its target is untouched', posixOnly, async t => {
+  const dir = recordDir();
+  const victim = pathT7.join(dir, 'victim.txt');
+  const link = pathT7.join(dir, 'link.rec');
+  fsT7.writeFileSync(victim, 'keep me\n');
+  fsT7.chmodSync(victim, 0o644);
+  fsT7.symlinkSync(victim, link);
+  const { call } = recordRuntime(t);
+  const created = await call('terminal.create', sh('printf "secret\\n"; sleep 5', { recordFile: link }));
+  assert.equal(created.result, undefined, 'a create recording through a link must be refused');
+  assert.match(created.error?.message ?? '', /symbolic link/);
+  assert.equal(fsT7.readFileSync(victim, 'utf8'), 'keep me\n');
+  assert.equal(fsT7.statSync(victim).mode & 0o777, 0o644);
+  assert.equal(fsT7.lstatSync(link).isSymbolicLink(), true);
+  assert.equal(fsT7.existsSync(metaPath(link)), false);
+  // Refused before anything was spawned, so there is no session to strand.
+  assert.deepEqual((await call('terminal.list', {})).result, []);
+});
+
+test('T-SEN-07-06 without recordFile, recording is null and no recording file is created', posixOnly, async t => {
+  const cwd = recordDir();
+  const { call } = recordRuntime(t);
+  const created = await call('terminal.create', sh('printf "hello\\n"; exit 0', { cwd }));
+  assert.ok(created.result, JSON.stringify(created.error));
+  assert.equal(created.result.recording, null);
+  let observed;
+  for (let i = 0; i < 400; i++) {
+    observed = await call('terminal.observe', { sessionId: created.result.sessionId });
+    if (!observed.result.running) break;
+    await new Promise(r => setTimeout(r, 50));
+  }
+  assert.equal(observed.result.running, false);
+  assert.deepEqual(fsT7.readdirSync(cwd), [], 'no recording file may appear');
+});
+
+test('T-SEN-07-07 recordFile must be an absolute path string', opts, async t => {
+  const { call } = recordRuntime(t);
+  for (const recordFile of ['relative.rec', '', 42, null]) {
+    const created = await call('terminal.create', { ...spawnFixture(), recordFile });
+    assert.match(created.error?.message ?? '', /Invalid recordFile/, `accepted ${JSON.stringify(recordFile)}`);
+  }
+  assert.deepEqual((await call('terminal.list', {})).result, []);
+});

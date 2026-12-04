@@ -10,7 +10,7 @@ import {isAbsolute} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {Session,dimensions} from './session.js';
 import {sessionEnv,envValidationError} from './env.js';
-import {SESSION_SCROLLBACK} from './recording.js';
+import {SESSION_SCROLLBACK,startDurableRecording} from './recording.js';
 import {TokenStore} from './tokens.js';
 import {startSocketServer} from './socket-transport.js';
 const {Terminal}=xterm;
@@ -214,7 +214,7 @@ reserved+=1;
 try{return await createSessionInner(p);}finally{reserved-=1;}
 }
 async function createSessionInner(p){
-  const {command,args=[],cwd=process.cwd(),cols=120,rows=40,conptyDll,env,recordInput,recordBytes,parent,closeChildren,takeover}=p;dimensions(cols,rows);
+  const {command,args=[],cwd=process.cwd(),cols=120,rows=40,conptyDll,env,recordInput,recordBytes,recordFile,parent,closeChildren,takeover}=p;dimensions(cols,rows);
   if(typeof command!=='string'||!command||!Array.isArray(args)||args.some(a=>typeof a!=='string'))throw Error('Invalid command');
   if(conptyDll!==undefined&&typeof conptyDll!=='boolean')throw Error('Invalid conptyDll');
   // Keystrokes can carry secrets, so recording them is opt-in and the default is
@@ -232,6 +232,9 @@ async function createSessionInner(p){
     if(!Number.isSafeInteger(recordBytes)||recordBytes<1024)throw Error('Invalid recordBytes');
     if(recordBytes>RECORD_BYTES_MAX)throw Error('Invalid recordBytes');
   }
+  // A durable recording (T-SEN-07) is kept only where the caller said, and only at an absolute
+  // path: a relative one would land wherever the runtime happened to be started.
+  if(recordFile!==undefined&&(typeof recordFile!=='string'||!recordFile||!isAbsolute(recordFile)))throw Error('Invalid recordFile');
   // Validated before anything is spawned, and the message names no value: an error
   // that quoted the offending entry would leak the secret it was rejecting into a
   // JSON-RPC response and every log downstream of it.
@@ -269,16 +272,23 @@ async function createSessionInner(p){
     if(typeof parent!=='string'||!sessions.has(parent))throw Error('Unknown parent');
     edge={parent,child:null,capability:edgeCapability()};
   }
+  // Opened before the spawn, after every other check, so the file exists owner-only before any
+  // command runs and a create refused for another reason leaves nothing on disk. A symbolic
+  // link at the path is refused here by startDurableRecording, before it is written through.
+  // The chunk ring is not this session's ring -- that one is bounded by bytes and reports its own
+  // truncation on the stream -- so it is unbounded here: the file keeps every chunk, and an
+  // overflow flag would mark a long session's faithful copy as incomplete for no reason.
+  const durable=recordFile===undefined?null:startDurableRecording({path:recordFile,ringCapacity:Number.MAX_SAFE_INTEGER});
   const terminal=new Terminal({cols,rows,scrollback:SESSION_SCROLLBACK,allowProposedApi:true});
   let child;
   const childEnv=edge?sessionEnv({...env,SENTIORA_MAILBOX_CAPABILITY:edge.capability,SENTIORA_PARENT_SESSION:edge.parent}):sessionEnv(env);
   try{child=host.spawn(command,args,{name:'xterm-256color',cols,rows,cwd,env:childEnv,useConptyDll:conptyDll??conptyDllDefault});}
-  catch(e){terminal.dispose();throw e;}
+  catch(e){terminal.dispose();try{durable?.finalize();}catch{}throw e;}
   let s;
-  try{s=new Session(child,terminal,{recordInput:recordInput===true,recordBytes});
+  try{s=new Session(child,terminal,{recordInput:recordInput===true,recordBytes,durable});
   // Single-use authority to displace this session's owner. Only when the caller asked for it,
   // and never returned by list/observe: it is a capability (docs/security/takeover-design.md).
-  if(takeover===true)s.takeoverCapability=randomBytes(24).toString('hex');}catch(e){try{child.kill();}catch{}try{terminal.dispose();}catch{}throw e;}
+  if(takeover===true)s.takeoverCapability=randomBytes(24).toString('hex');}catch(e){try{child.kill();}catch{}try{terminal.dispose();}catch{}try{durable?.finalize();}catch{}throw e;}
   const mailbox=newMailbox();
   const record={
     session:s,settled:false,
@@ -300,7 +310,7 @@ async function createSessionInner(p){
   };
   inflight.add(record);
   let result;
-  const observation=(async()=>({...await s.observe(),owner:s.owner,mailbox:mailbox.capability,...(edge?{childMailbox:edge.capability,parent:edge.parent}:{}),...(s.takeoverCapability?{takeover:s.takeoverCapability}:{})}))();
+  const observation=(async()=>({...await s.observe(),owner:s.owner,recording:durable?durable.path:null,mailbox:mailbox.capability,...(edge?{childMailbox:edge.capability,parent:edge.parent}:{}),...(s.takeoverCapability?{takeover:s.takeoverCapability}:{})}))();
   // If the race below times out, the observation is still pending; swallow its
   // eventual rejection so it cannot surface as an unhandled one.
   observation.catch(()=>{});
