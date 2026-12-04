@@ -1,0 +1,17 @@
+{
+  "complete": true,
+  "overflow": false,
+  "contentHash": "d2c7344f8c86e641555c2897cf43fb9d9e384bf829b7dc92a4a01b47c961cfd0",
+  "bytes": 15,
+  "chunks": 2,
+  "ringCapacity": 1024,
+  "command": "bash",
+  "args": [
+    "-lc",
+    "echo hi"
+  ],
+  "cwd": "/tmp",
+  "startedAt": "2026-12-01T10:00:00.000Z",
+  "endedAt": "2026-12-01T10:00:01.000Z",
+  "exitCode": 0
+}
