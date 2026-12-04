@@ -1,0 +1,3 @@
+# The recording bytes are hashed in basic.meta.json: a CRLF conversion on checkout would
+# change them and the recording would no longer read as complete.
+* -text

@@ -278,7 +278,7 @@ async function createSessionInner(p){
   // The chunk ring is not this session's ring -- that one is bounded by bytes and reports its own
   // truncation on the stream -- so it is unbounded here: the file keeps every chunk, and an
   // overflow flag would mark a long session's faithful copy as incomplete for no reason.
-  const durable=recordFile===undefined?null:startDurableRecording({path:recordFile,ringCapacity:Number.MAX_SAFE_INTEGER});
+  const durable=recordFile===undefined?null:startDurableRecording({path:recordFile,ringCapacity:Number.MAX_SAFE_INTEGER,command,args,cwd});
   const terminal=new Terminal({cols,rows,scrollback:SESSION_SCROLLBACK,allowProposedApi:true});
   let child;
   const childEnv=edge?sessionEnv({...env,SENTIORA_MAILBOX_CAPABILITY:edge.capability,SENTIORA_PARENT_SESSION:edge.parent}):sessionEnv(env);
