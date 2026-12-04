@@ -47,7 +47,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { startRegistry, rpcLine, untilGone, reap } from './helpers/registry.mjs';
 import { FIXTURE } from './helpers/native.mjs';
 
@@ -765,4 +765,127 @@ test('T-SEN-07-07 recordFile must be an absolute path string', opts, async t => 
     assert.match(created.error?.message ?? '', /Invalid recordFile/, `accepted ${JSON.stringify(recordFile)}`);
   }
   assert.deepEqual((await call('terminal.list', {})).result, []);
+});
+
+// ---------------------------------------------------------------------------------
+// T-SEN-08: terminal.run runs one command to its end in a fresh session and answers with its
+// evidence. Driven through the real stdio runtime started at the repository root, so the
+// command lines below are exactly what a caller would send.
+const runRuntime = recordRuntime;
+
+test('T-SEN-08-01 a successful command answers exitCode 0 with its output in plainText and finalScreen', opts, async t => {
+  const { call } = runRuntime(t);
+  const run = await call('terminal.run', { command: 'node test/fixtures/run-success.mjs' });
+  assert.ok(run.result, JSON.stringify(run.error));
+  assert.equal(run.result.exitCode, 0);
+  assert.match(run.result.plainText, /RUN_SUCCESS/);
+  assert.match(run.result.finalScreen, /RUN_SUCCESS/);
+  assert.equal(run.result.recordFile, null);
+  // The session was the run's alone: nothing is left registered behind it.
+  assert.deepEqual((await call('terminal.list', {})).result, []);
+});
+
+test('T-SEN-08-02 a failing command answers its own exit code and output', opts, async t => {
+  const { call } = runRuntime(t);
+  const run = await call('terminal.run', { command: 'node test/fixtures/run-fail.mjs' });
+  assert.ok(run.result, JSON.stringify(run.error));
+  assert.equal(run.result.exitCode, 7);
+  assert.match(run.result.plainText, /RUN_FAIL/);
+});
+
+test('T-SEN-08-03 a command that outlives timeoutMs is a JSON-RPC timeout error, and its session is gone', opts, async t => {
+  const { call } = runRuntime(t);
+  const started = Date.now();
+  const run = await call('terminal.run', { command: 'node test/fixtures/run-sleep.mjs', timeoutMs: 1500 });
+  assert.equal(run.result, undefined, 'a timed-out run must not answer a result');
+  assert.equal(run.error?.code, -32002);
+  assert.match(run.error?.message ?? '', /timed out/);
+  assert.ok(Date.now() - started < 20000, 'the timeout, not the 30s sleep, must end the run');
+  assert.deepEqual((await call('terminal.list', {})).result, []);
+  // The slot is free again: a run after a timeout still runs.
+  const next = await call('terminal.run', { command: 'node test/fixtures/run-success.mjs' });
+  assert.equal(next.result?.exitCode, 0, JSON.stringify(next.error));
+});
+
+test('T-SEN-08-04 plainText carries the words without escapes, and carriage returns are resolved to \\r\\n', opts, async t => {
+  const { call } = runRuntime(t);
+  const run = await call('terminal.run', { command: 'node test/fixtures/run-escapes.mjs' });
+  assert.ok(run.result, JSON.stringify(run.error));
+  const { plainText } = run.result;
+  assert.match(plainText, /red/);
+  assert.match(plainText, /green/);
+  assert.equal(plainText.includes('\x1b'), false, `an escape survived: ${JSON.stringify(plainText)}`);
+  // Every carriage return ends a line; none is left to overwrite one.
+  assert.equal(/\r(?!\n)/.test(plainText), false, `a bare \\r survived: ${JSON.stringify(plainText)}`);
+  assert.equal(/(?<!\r)\n/.test(plainText), false, `a bare \\n survived: ${JSON.stringify(plainText)}`);
+  assert.match(plainText, /red green\r\n/);
+  // The overwrite resolved to what was left on the line.
+  assert.match(plainText, /progress 100%\r\n/);
+  assert.equal(plainText.includes('progress 10%'), false);
+});
+
+test('T-SEN-08-05 recordFile is answered as given and the file holds the output once the command completes', posixOnly, async t => {
+  const recordFile = 'test/fixtures/run-record.cast';
+  const absolute = pathT7.join(REPO, recordFile);
+  const fixtures = pathT7.dirname(absolute);
+  // The recording makes its folder owner-only; this one belongs to the repository, so put it back.
+  const fixturesMode = fsT7.statSync(fixtures).mode & 0o777;
+  const clean = () => { for (const f of [absolute, metaPath(absolute)]) fsT7.rmSync(f, { force: true }); };
+  clean();
+  t.after(() => { clean(); fsT7.chmodSync(fixtures, fixturesMode); });
+  const { call } = runRuntime(t);
+  const run = await call('terminal.run', { command: 'node test/fixtures/run-success.mjs', recordFile });
+  assert.ok(run.result, JSON.stringify(run.error));
+  assert.equal(run.result.recordFile, recordFile);
+  assert.equal(fsT7.existsSync(absolute), true);
+  const read = readDurableRecording(absolute);
+  assert.match(read.data.toString('utf8'), /RUN_SUCCESS/);
+  assert.equal(read.metadata.complete, true, 'the run answers only once the recording is finalized');
+});
+
+test('T-SEN-08-06 terminal.run refuses bad parameters before anything is spawned', opts, async t => {
+  const { call } = runRuntime(t);
+  for (const [params, message] of [
+    [{ command: '' }, /Invalid command/],
+    [{ command: 'node test/fixtures/run-success.mjs', timeoutMs: 0 }, /Invalid timeoutMs/],
+    [{ command: 'node test/fixtures/run-success.mjs', timeoutMs: 'soon' }, /Invalid timeoutMs/],
+    [{ command: 'node test/fixtures/run-success.mjs', recordFile: '' }, /Invalid recordFile/],
+  ]) {
+    const run = await call('terminal.run', params);
+    assert.match(run.error?.message ?? '', message, `accepted ${JSON.stringify(params)}`);
+  }
+  // With args, the command is spawned directly rather than through a shell.
+  const direct = await call('terminal.run', { command: process.execPath, args: ['test/fixtures/run-fail.mjs'] });
+  assert.equal(direct.result?.exitCode, 7, JSON.stringify(direct.error));
+});
+
+test('T-SEN-08-07 a delegated token is refused terminal.run before anything is spawned, whatever its scopes', opts, async t => {
+  // The dispatcher is where the refusal lives, so it is driven directly with a delegated
+  // authority -- the same object the socket transport hands it -- and no socket is needed.
+  const marker = pathT7.join(fsT7.mkdtempSync(pathT7.join(osT7.tmpdir(), 'sentiora-run-')), 'marker');
+  t.after(() => fsT7.rmSync(pathT7.dirname(marker), { recursive: true, force: true }));
+  const script = `
+    const { handleRequest, shutdown } = await import(${JSON.stringify(pathToFileURL(SERVER).href)});
+    const auth = { id: 'delegated-1', sessionId: 'any', label: 'test', scopes: ['admin', 'observe', 'input', 'mailbox', 'record'] };
+    const sent = [];
+    const line = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'terminal.run', params: {
+      command: process.execPath, args: ['-e', ${JSON.stringify(`require('fs').writeFileSync(${JSON.stringify(marker)}, 'ran')`)}],
+    } });
+    await handleRequest(line, async payload => { sent.push(payload); return true; }, auth, 'test');
+    await new Promise(resolve => setTimeout(resolve, 500));
+    process.stdout.write(JSON.stringify(sent));
+    await shutdown();
+    process.exit(0);
+  `;
+  const child = spawn(process.execPath, ['--input-type=module', '-e', script], { cwd: REPO, stdio: ['ignore', 'pipe', 'pipe'] });
+  let stdout = ''; let stderr = '';
+  child.stdout.on('data', chunk => { stdout += chunk; });
+  child.stderr.on('data', chunk => { stderr += chunk; });
+  await new Promise(resolve => child.on('exit', resolve));
+  const [response] = JSON.parse(stdout || '[]');
+  assert.ok(response, `no response: ${stderr}`);
+  assert.equal(response.result, undefined, 'a delegated run must not answer a result');
+  assert.equal(response.error?.code, -32001);
+  assert.match(response.error?.message ?? '', /not available to a delegated token: terminal\.run/);
+  assert.equal(fsT7.existsSync(marker), false, 'the command must never have run');
 });
