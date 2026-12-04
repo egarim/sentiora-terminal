@@ -595,3 +595,145 @@ test('durable: a sticky shared folder such as /tmp is not tightened, and the fil
   assert.equal(mode(file), 0o600);
   assert.equal(mode(metaPath(file)), 0o600);
 });
+
+// ---- A recording says what it recorded (T-SEN-09) ----
+const T09 = {
+  command: 'bash',
+  args: ['-lc', 'echo hi'],
+  cwd: '/tmp',
+  startedAt: '2026-12-01T10:00:00.000Z',
+  endedAt: '2026-12-01T10:00:01.000Z',
+};
+const describedRecording = exitCode => {
+  const file = tmpFile();
+  const rec = startDurableRecording({ path: file, command: T09.command, args: T09.args, cwd: T09.cwd, startedAt: T09.startedAt });
+  rec.write('$ echo hi\r\nhi\r\n');
+  rec.finalize({ exitCode, endedAt: T09.endedAt });
+  return file;
+};
+const replayCli = fileURLToPath(new URL('../src/replay.js', import.meta.url));
+const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+const runReplay = (...args) => new Promise((resolve, reject) => {
+  const child = spawn(process.execPath, [replayCli, ...args], { cwd: repoRoot, stdio: ['ignore', 'pipe', 'pipe'] });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', c => { stdout += c; });
+  child.stderr.on('data', c => { stderr += c; });
+  child.on('error', reject);
+  child.on('close', code => resolve({ code, stdout, stderr }));
+});
+
+test('T-SEN-09-01 the .meta.json holds command, args, folder, times and exit code exactly', () => {
+  const meta = readMeta(describedRecording(0));
+  assert.equal(meta.command, 'bash');
+  assert.deepEqual(meta.args, ['-lc', 'echo hi']);
+  assert.equal(meta.cwd, '/tmp');
+  assert.equal(meta.startedAt, '2026-12-01T10:00:00.000Z');
+  assert.equal(meta.endedAt, '2026-12-01T10:00:01.000Z');
+  assert.equal(meta.exitCode, 0);
+  assert.equal(meta.complete, true);
+});
+
+test('T-SEN-09-02 an exit code of null is stored as null, not omitted', () => {
+  const file = describedRecording(null);
+  const raw = JSON.parse(fs.readFileSync(metaPath(file), 'utf8'));
+  assert.ok(Object.hasOwn(raw, 'exitCode'), 'exitCode must be in the file');
+  assert.equal(raw.exitCode, null);
+  assert.match(fs.readFileSync(metaPath(file), 'utf8'), /"exitCode":null/);
+});
+
+test('T-SEN-09-03 while running, the metadata already names the command and has endedAt and exitCode null', () => {
+  const file = tmpFile();
+  const rec = startDurableRecording({ path: file, command: 'bash', args: ['-lc', 'echo hi'], cwd: '/tmp', now: () => Date.parse('2026-12-01T10:00:00.000Z') });
+  const meta = readMeta(file);
+  assert.equal(meta.command, 'bash');
+  assert.deepEqual(meta.args, ['-lc', 'echo hi']);
+  assert.equal(meta.startedAt, '2026-12-01T10:00:00.000Z', 'startedAt defaults to now, as ISO 8601');
+  assert.ok(Object.hasOwn(meta, 'endedAt') && meta.endedAt === null);
+  assert.ok(Object.hasOwn(meta, 'exitCode') && meta.exitCode === null);
+  rec.finalize();
+});
+
+test('T-SEN-09-04 finalize defaults endedAt to now and refuses an exit code that is not an integer', () => {
+  const file = tmpFile();
+  let clock = Date.parse('2026-12-01T10:00:00.000Z');
+  const rec = startDurableRecording({ path: file, command: 'sh', now: () => clock });
+  assert.throws(() => rec.finalize({ exitCode: '0' }), /Invalid exitCode/);
+  assert.equal(rec.finalized, false, 'a refused finalize leaves the recording open');
+  clock += 2500;
+  rec.finalize({ exitCode: 7 });
+  const meta = readMeta(file);
+  assert.equal(meta.endedAt, '2026-12-01T10:00:02.500Z');
+  assert.equal(meta.exitCode, 7);
+});
+
+test('T-SEN-09-05 readDurableRecording returns the described fields from a .meta.json path', () => {
+  const file = describedRecording(0);
+  const read = readDurableRecording(metaPath(file));
+  assert.equal(read.path, file);
+  assert.equal(read.data.toString(), '$ echo hi\r\nhi\r\n');
+  assert.equal(read.metadata.complete, true);
+  for (const r of [read, read.metadata]) {
+    assert.equal(r.command, 'bash');
+    assert.deepEqual(r.args, ['-lc', 'echo hi']);
+    assert.equal(r.cwd, '/tmp');
+    assert.equal(r.startedAt, '2026-12-01T10:00:00.000Z');
+    assert.equal(r.endedAt, '2026-12-01T10:00:01.000Z');
+    assert.equal(r.exitCode, 0);
+  }
+  assert.deepEqual(readDurableRecording(file).metadata, read.metadata, 'either file names the same recording');
+});
+
+test('T-SEN-09-06 readDurableRecording returns exitCode null rather than omitting it', () => {
+  const read = readDurableRecording(metaPath(describedRecording(null)));
+  assert.ok(Object.hasOwn(read, 'exitCode'));
+  assert.equal(read.exitCode, null);
+  assert.ok(Object.hasOwn(read.metadata, 'exitCode'));
+  assert.equal(read.metadata.exitCode, null);
+});
+
+test('T-SEN-09-07 a recording whose metadata predates the fields reads them as null', () => {
+  const file = tmpFile();
+  fs.writeFileSync(file, 'old');
+  fs.writeFileSync(metaPath(file), JSON.stringify({ complete: true, overflow: false, contentHash: createHash('sha256').update('old').digest('hex'), startedAt: 1700000000000 }));
+  const read = readDurableRecording(file);
+  for (const key of ['command', 'args', 'cwd', 'endedAt', 'exitCode']) {
+    assert.ok(Object.hasOwn(read, key), `${key} must be present`);
+    assert.equal(read[key], null, key);
+  }
+  assert.equal(read.metadata.complete, true);
+});
+
+test('T-SEN-09-08 node src/replay.js prints the command and the final screen of the fixture, and exits 0', async () => {
+  const { code, stdout, stderr } = await runReplay('test/fixtures/replay/basic.meta.json');
+  assert.equal(code, 0, stderr);
+  assert.match(stdout, /bash -lc echo hi/);
+  const lines = stdout.split('\n');
+  const screen = lines.slice(lines.findIndex(l => l.startsWith('--- final screen')) + 1, lines.indexOf('--- end ---'));
+  assert.deepEqual(screen, ['$ echo hi', 'hi']);
+  assert.match(stdout, /Folder: +\/tmp/);
+  assert.match(stdout, /Started: +2026-12-01T10:00:00\.000Z/);
+  assert.match(stdout, /Ended: +2026-12-01T10:00:01\.000Z/);
+  assert.match(stdout, /Exit code: +0/);
+  assert.match(stdout, /Status: +complete/, 'the fixture bytes must still hash to its contentHash');
+});
+
+test('T-SEN-09-09 the replay CLI renders a recording written by DurableRecording, given either file', async () => {
+  const file = describedRecording(null);
+  for (const arg of [file, metaPath(file)]) {
+    const { code, stdout, stderr } = await runReplay(arg, '--cols', '20', '--rows', '4');
+    assert.equal(code, 0, stderr);
+    assert.match(stdout, /Command: +bash -lc echo hi/);
+    assert.match(stdout, /Exit code: +\(unknown\)/);
+    assert.match(stdout, /--- final screen \(20x4\) ---\n\$ echo hi\nhi\n--- end ---/);
+  }
+});
+
+test('T-SEN-09-10 the replay CLI fails clearly without a path or with a missing recording', async () => {
+  const usage = await runReplay();
+  assert.equal(usage.code, 2);
+  assert.match(usage.stderr, /usage:/);
+  const missing = await runReplay(path.join(os.tmpdir(), 'no-such-recording-t-sen-09'));
+  assert.equal(missing.code, 1);
+  assert.match(missing.stderr, /Cannot replay/);
+});
