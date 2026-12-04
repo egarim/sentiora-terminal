@@ -47,3 +47,35 @@ test('PY-01 the Python client drives a real session end to end', { timeout: 1200
   assert.equal(passes.length, 12, `expected 12 passing checks, saw ${passes.length}`);
   assert.match(stdout, /PYTHON CLIENT SELF-CHECK PASSED/);
 });
+
+// T-SEN-08: run_to_exit, through the same client module the self-check drives. Kept out of the
+// self-check so its published count of 12 still means what it says.
+test('T-SEN-08-P1 the Python client runs a command to its end with run_to_exit', { timeout: 120000 }, async t => {
+  const python = await findPython();
+  if (!python) {
+    if (process.env.CI) assert.fail('no Python 3 on a CI runner: run_to_exit would go unverified (see issue #65)');
+    t.skip('no Python 3 on this machine');
+    return;
+  }
+  const script = [
+    'import json, sys',
+    'sys.path.insert(0, sys.argv[1])',
+    'from sentiora_client import SentioraClient, SentioraError',
+    'with SentioraClient.start() as client:',
+    "    ok = client.run_to_exit('node test/fixtures/run-success.mjs')",
+    "    failed = client.run_to_exit('node test/fixtures/run-fail.mjs')",
+    '    try:',
+    "        client.run_to_exit('node test/fixtures/run-sleep.mjs', timeout_ms=1000)",
+    '        timed_out = None',
+    '    except SentioraError as error:',
+    '        timed_out = str(error)',
+    "    print(json.dumps({'ok': ok, 'failed': failed, 'timedOut': timed_out}))",
+  ].join('\n');
+  const clientDir = fileURLToPath(new URL('../clients/python', import.meta.url));
+  const { stdout } = await execFileAsync(python, ['-c', script, clientDir], { cwd: ROOT, timeout: 120000 });
+  const { ok, failed, timedOut } = JSON.parse(stdout.trim().split('\n').pop());
+  assert.equal(ok.exitCode, 0);
+  assert.match(ok.plainText, /RUN_SUCCESS/);
+  assert.equal(failed.exitCode, 7);
+  assert.match(timedOut ?? '', /timed out/);
+});
