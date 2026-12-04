@@ -265,15 +265,21 @@ symbolic-link refusal and `O_NOFOLLOW` fails `T-SEN-07-05`; removing the sticky-
   The run answers only after the recording is finalized (`complete: true`). Without it, `null`.
 - `timeoutMs` defaults to 60000 and is capped at one hour. A command that outlives it is killed and
   the request fails with code `-32002` and the message `terminal.run timed out after <n>ms`.
-- Not available to a delegated token: a run spawns a process, which no scope grants.
+- Not available to a delegated token: a run spawns a process, which no scope grants. `terminal.run`
+  is absent from the dispatcher's `SCOPE_FOR_METHOD`, so any delegated authority -- even one holding
+  every scope -- is refused with `-32001` before anything is spawned.
 - A `$/cancelRequest` answers the caller at once, but the command keeps running until it exits or its
   `timeoutMs` passes.
 - Clients: `AgentClient.runToExit(command, options)` and `SentioraClient.run_to_exit(command, ...)`.
 
-Tests: `T-SEN-08-01`..`06` in `test/server.test.js` (stdio runtime, real PTY), `T-SEN-08-U1` in
+Tests: `T-SEN-08-01`..`07` in `test/server.test.js` (stdio runtime, real PTY; `07` is the delegated
+refusal, driven through `handleRequest` with a delegated authority), `AUTH-05b` in
+`test/socket-transport.test.js` (the same refusal over a real socket), `T-SEN-08-U1` in
 `test/session.test.js` (the plain-text rendering, no PTY), `T-SEN-08-A1` in
 `test/agent-client.test.js` and `T-SEN-08-P1` in `test/python-client.test.js`. Mutation: joining lines
-with `\n` instead of `\r\n` fails `T-SEN-08-U1`. Builder-verified only.
+with `\n` instead of `\r\n` fails `T-SEN-08-U1`. Mutation (security boundary, decision 0007): disabling
+the delegated-token gate in `dispatch` (`if(false&&auth&&...)`) fails `T-SEN-08-07` (code `-32000`
+answered instead of `-32001`); restored, it passes. Builder-verified only.
 
 ## Guarantees, and the test that holds each one
 

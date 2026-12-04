@@ -47,7 +47,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { startRegistry, rpcLine, untilGone, reap } from './helpers/registry.mjs';
 import { FIXTURE } from './helpers/native.mjs';
 
@@ -857,4 +857,35 @@ test('T-SEN-08-06 terminal.run refuses bad parameters before anything is spawned
   // With args, the command is spawned directly rather than through a shell.
   const direct = await call('terminal.run', { command: process.execPath, args: ['test/fixtures/run-fail.mjs'] });
   assert.equal(direct.result?.exitCode, 7, JSON.stringify(direct.error));
+});
+
+test('T-SEN-08-07 a delegated token is refused terminal.run before anything is spawned, whatever its scopes', opts, async t => {
+  // The dispatcher is where the refusal lives, so it is driven directly with a delegated
+  // authority -- the same object the socket transport hands it -- and no socket is needed.
+  const marker = pathT7.join(fsT7.mkdtempSync(pathT7.join(osT7.tmpdir(), 'sentiora-run-')), 'marker');
+  t.after(() => fsT7.rmSync(pathT7.dirname(marker), { recursive: true, force: true }));
+  const script = `
+    const { handleRequest, shutdown } = await import(${JSON.stringify(pathToFileURL(SERVER).href)});
+    const auth = { id: 'delegated-1', sessionId: 'any', label: 'test', scopes: ['admin', 'observe', 'input', 'mailbox', 'record'] };
+    const sent = [];
+    const line = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'terminal.run', params: {
+      command: process.execPath, args: ['-e', ${JSON.stringify(`require('fs').writeFileSync(${JSON.stringify(marker)}, 'ran')`)}],
+    } });
+    await handleRequest(line, async payload => { sent.push(payload); return true; }, auth, 'test');
+    await new Promise(resolve => setTimeout(resolve, 500));
+    process.stdout.write(JSON.stringify(sent));
+    await shutdown();
+    process.exit(0);
+  `;
+  const child = spawn(process.execPath, ['--input-type=module', '-e', script], { cwd: REPO, stdio: ['ignore', 'pipe', 'pipe'] });
+  let stdout = ''; let stderr = '';
+  child.stdout.on('data', chunk => { stdout += chunk; });
+  child.stderr.on('data', chunk => { stderr += chunk; });
+  await new Promise(resolve => child.on('exit', resolve));
+  const [response] = JSON.parse(stdout || '[]');
+  assert.ok(response, `no response: ${stderr}`);
+  assert.equal(response.result, undefined, 'a delegated run must not answer a result');
+  assert.equal(response.error?.code, -32001);
+  assert.match(response.error?.message ?? '', /not available to a delegated token: terminal\.run/);
+  assert.equal(fsT7.existsSync(marker), false, 'the command must never have run');
 });
