@@ -242,6 +242,39 @@ PTY; POSIX only, as the commands use `stty -onlcr` so `\n` reaches the file unch
 symbolic-link refusal and `O_NOFOLLOW` fails `T-SEN-07-05`; removing the sticky-folder guard fails the
 `durable: a sticky shared folder` test. Builder-verified only.
 
+### `terminal.run` — one command to its end, and its evidence (T-SEN-08)
+
+```jsonc
+{"jsonrpc":"2.0","id":1,"method":"terminal.run",
+ "params":{"command":"node test/fixtures/run-success.mjs","timeoutMs":60000,"recordFile":"test/fixtures/run-record.cast"}}
+{"jsonrpc":"2.0","id":1,"result":{"exitCode":0,"signal":null,"plainText":"RUN_SUCCESS\r\n",
+ "finalScreen":"RUN_SUCCESS\n…","recordFile":"test/fixtures/run-record.cast"}}
+```
+
+- A `command` without `args` is a command line and is run by the shell (`/bin/sh -c`, or
+  `%ComSpec% /d /s /c` on Windows); with `args` it is spawned directly, as `terminal.create` does.
+  `cwd`, `cols`, `rows`, `env` and `conptyDll` are validated exactly as for `terminal.create`.
+- The session is fresh and never registered: no owner token is returned, nothing can type into it,
+  and it is closed before the answer is written. It holds a slot against `SESSION_LIMIT` while it runs.
+- `plainText` is read from the emulator's buffer (scrollback and screen), so escape sequences are
+  interpreted, not pattern-stripped; an overwrite by a bare `\r` leaves only what remained on the line;
+  soft-wrapped rows are joined; every line ends `\r\n`. It is the PTY's output, so stdout and stderr
+  are merged, and it is bounded by the scrollback (2000 lines) -- the recording file is not.
+- `finalScreen` is the screen as `terminal.observe` would have shown it after the exit.
+- `recordFile` may be relative, resolved against the run's `cwd`, and is answered exactly as given.
+  The run answers only after the recording is finalized (`complete: true`). Without it, `null`.
+- `timeoutMs` defaults to 60000 and is capped at one hour. A command that outlives it is killed and
+  the request fails with code `-32002` and the message `terminal.run timed out after <n>ms`.
+- Not available to a delegated token: a run spawns a process, which no scope grants.
+- A `$/cancelRequest` answers the caller at once, but the command keeps running until it exits or its
+  `timeoutMs` passes.
+- Clients: `AgentClient.runToExit(command, options)` and `SentioraClient.run_to_exit(command, ...)`.
+
+Tests: `T-SEN-08-01`..`06` in `test/server.test.js` (stdio runtime, real PTY), `T-SEN-08-U1` in
+`test/session.test.js` (the plain-text rendering, no PTY), `T-SEN-08-A1` in
+`test/agent-client.test.js` and `T-SEN-08-P1` in `test/python-client.test.js`. Mutation: joining lines
+with `\n` instead of `\r\n` fails `T-SEN-08-U1`. Builder-verified only.
+
 ## Guarantees, and the test that holds each one
 
 | #27 acceptance criterion | Test |

@@ -160,6 +160,23 @@ export class AgentClient {
     return new AgentSession(this, observation);
   }
 
+  /**
+   * Runs one command to its end in a fresh session (terminal.run) and returns its evidence:
+   * `{ exitCode, signal, plainText, finalScreen, recordFile }`. A command line without `args` is
+   * parsed by the shell; with `args` the command is spawned directly. The session is never handed
+   * out, so there is nothing to close. Rejects with a message containing `timed out` when the
+   * command outlives `timeoutMs`; the request itself is given that long plus the usual margin.
+   */
+  async runToExit(command, { args, cwd, env, cols, rows, timeoutMs, recordFile } = {}) {
+    const params = {
+      command,
+      ...(args !== undefined ? { args } : {}), ...(cwd ? { cwd } : {}), ...(env ? { env } : {}),
+      ...(cols !== undefined ? { cols } : {}), ...(rows !== undefined ? { rows } : {}),
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}), ...(recordFile !== undefined ? { recordFile } : {}),
+    };
+    return this.request('terminal.run', params, { timeoutMs: (timeoutMs ?? 60000) + this.requestTimeoutMs });
+  }
+
   async list() {
     return this.request('terminal.list', {});
   }
