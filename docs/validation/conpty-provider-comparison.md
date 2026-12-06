@@ -719,7 +719,7 @@ Node 24 result in §6.
     still open.** `src/server.js` used to spawn children with `env: process.env`, so every child
     inherited the host's full environment including any secrets in it. It now defaults a session to
     a small allowlist and accepts an optional `env` object (see `src/env.js` and
-    [`../integrations/telekinesis.md`](../integrations/telekinesis.md) §11.1). Screen content,
+    [`../integrations/telekinesis.md`](../integrations/telekinesis.md) §8). Screen content,
     however, is still returned verbatim with no redaction, so a child that *prints* a credential
     still puts it into an observation. That matters for any integration that logs observations, and
     it is the subject of issue #27 rather than #26 — scoping the environment stops a child reading
