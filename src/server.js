@@ -389,6 +389,22 @@ const SCOPE_FOR_METHOD=Object.freeze({
   'terminal.post':'mailbox','terminal.mailbox':'mailbox',
   'terminal.recording':'record',
 });
+// The interoperability contract (docs/integrations/telekinesis.md, T-SEN-10). Its version is the
+// protocolVersion initialize reports; a request may carry it as params.contractVersion, and one that
+// names another version is refused rather than answered under rules it did not ask for. A request
+// without it is answered as before.
+export const CONTRACT_VERSION=1;
+const CONTRACT_VERSION_MISMATCH=-32003;
+// JSON-RPC 2.0's own code for a method the server does not have.
+const METHOD_NOT_FOUND=-32601;
+// Every method dispatch answers. test/telekinesis-contract.test.js holds this equal to the contract's
+// method list, so a method added or removed here without the document fails the suite.
+export const METHODS=Object.freeze([
+  'initialize','terminal.create','terminal.run','terminal.list','terminal.observe','terminal.type',
+  'terminal.key','terminal.wait','terminal.stream','terminal.recording','terminal.resize',
+  'terminal.close','terminal.post','terminal.mailbox','terminal.grant','terminal.revoke',
+  'terminal.takeover','terminal.handover',
+]);
 export async function dispatch(method,p,deferred,auth=null){
   if(!Array.isArray(deferred))throw Error('dispatch requires a deferred sink');
   if(closing)throw Error('Server shutting down');
@@ -396,11 +412,13 @@ export async function dispatch(method,p,deferred,auth=null){
   // so a token cannot spawn a session or enumerate the host by asking for a method that predates
   // the session lookup.
   if(auth&&!Object.hasOwn(SCOPE_FOR_METHOD,method))throw unauthorized(`Method not available to a delegated token: ${method}`);
+  if(!METHODS.includes(method))throw Object.assign(Error('Unknown method'),{code:METHOD_NOT_FOUND});
+  if(p!==null&&typeof p==='object'&&Object.hasOwn(p,'contractVersion')&&p.contractVersion!==CONTRACT_VERSION)throw Object.assign(Error('Contract version mismatch'),{code:CONTRACT_VERSION_MISMATCH});
   // `stream` advertises the sequence-numbered read-only subscription added for
   // issue #27, so a client can feature-detect it instead of probing for an Unknown
   // method error. Additive: protocolVersion stays 1 because nothing existing
   // changed shape.
-  if(method==='initialize')return {protocolVersion:1,platform:process.platform,arch:process.arch,conptyDll:conptyDllDefault,ptyPatched,stream:1,recording:1,mailbox:1,run:1};
+  if(method==='initialize')return {protocolVersion:CONTRACT_VERSION,platform:process.platform,arch:process.arch,conptyDll:conptyDllDefault,ptyPatched,stream:1,recording:1,mailbox:1,run:1};
   if(method==='terminal.create'){const created=await createSession(p);deferred.push(created);return created.result;}
   // Nothing deferred: the run's session is already gone when its answer is written, so a lost
   // answer strands nothing. A run spawns a process, so it is deliberately absent from
