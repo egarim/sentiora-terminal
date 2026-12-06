@@ -217,7 +217,7 @@ bridge". Concretely:
 8. **Environment inheritance is scoped, and the desktop opts in deliberately.** The runtime no
    longer spawns children with `env: process.env`; since issue #26 a session defaults to a small
    allowlist (`PATH`, `HOME`/`USERPROFILE`, `TERM`, `LANG`, temp and locale, plus the Windows
-   essentials) and inherits nothing else unless the caller names it (telekinesis.md §11.1).
+   essentials) and inherits nothing else unless the caller names it (telekinesis.md §8).
    `RuntimeClient.createSession` passes the bridge's own `env` explicitly, so a desktop shell still
    gets the user's environment. That is a deliberate opt-in rather than an oversight: the bridge
    runs as the local user and its sessions *are* that user's shells, so narrowing them would drop
@@ -510,7 +510,7 @@ them being accepted; each has a working fallback today.
    switching is a capability check rather than a rewrite.
 
 2. **Distinct JSON-RPC error codes.** Every error is `-32000` and only the message string
-   distinguishes it. Already recommended in telekinesis.md §10. `bridge/errors.js` is the single
+   distinguishes it. Listed in telekinesis.md §5. `bridge/errors.js` is the single
    place that would change.
 
 3. ~~**Scoped environment for `terminal.create`.**~~ **Done (issue #26).** Children no longer
