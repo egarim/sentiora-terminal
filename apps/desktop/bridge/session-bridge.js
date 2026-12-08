@@ -75,6 +75,9 @@ class Record {
     this.rows = 0;
     this.cursor = { x: 0, y: 0 };
     this.lines = [];
+    // Styled runs per viewport row (T-SEN-11), or null when the runtime sent none. Carried
+    // beside `lines`, never instead of it: lines stay the plain text every consumer reads.
+    this.styledRows = null;
     this.scrollback = [];
     this.subscribers = new Set();
     this.seq = 0;
@@ -85,6 +88,25 @@ class Record {
     // arbitrate between two concurrent callers (telekinesis.md section 5).
     this.writeChain = Promise.resolve();
   }
+}
+
+// Styled rows are passed through only when they are well formed: an array of rows, each an
+// array of runs with string text. Anything else is dropped so the UI falls back to the plain
+// lines rather than painting from a malformed payload.
+const STYLE_KEYS = ['fg', 'bg'];
+function validStyledRows(rows) {
+  if (!Array.isArray(rows)) return null;
+  for (const row of rows) {
+    if (!Array.isArray(row)) return null;
+    for (const run of row) {
+      if (!run || typeof run !== 'object' || typeof run.text !== 'string') return null;
+      for (const key of STYLE_KEYS) {
+        const value = run[key];
+        if (value !== null && value !== undefined && typeof value !== 'number' && typeof value !== 'string') return null;
+      }
+    }
+  }
+  return rows;
 }
 
 export class SessionBridge extends EventEmitter {
@@ -330,6 +352,7 @@ export class SessionBridge extends EventEmitter {
       record.scrollback.splice(0, record.scrollback.length - this.#scrollbackLimit);
     }
     record.lines = next;
+    record.styledRows = validStyledRows(observation.styledRows);
     record.cols = observation.cols;
     record.rows = observation.rows;
     // Carried in every frame: without it the UI cannot show where the child's
@@ -361,6 +384,7 @@ export class SessionBridge extends EventEmitter {
       // in the frame so a consumer never has to re-fetch the ring to stay whole.
       scrolledOff,
       lines: record.lines,
+      ...(record.styledRows ? { styledRows: record.styledRows } : {}),
       scrollbackLength: record.scrollback.length,
     };
     for (const subscriber of record.subscribers) this.#deliver(subscriber, frame);
@@ -424,6 +448,7 @@ export class SessionBridge extends EventEmitter {
       scrolledOff: [],
       coalesced: 0,
       lines: record.lines,
+      ...(record.styledRows ? { styledRows: record.styledRows } : {}),
       // Bounded: handed over as a copy so the consumer cannot mutate the ring.
       scrollback: record.scrollback.slice(-this.#scrollbackLimit),
       scrollbackLength: record.scrollback.length,
