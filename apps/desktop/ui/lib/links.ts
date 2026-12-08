@@ -202,6 +202,7 @@ export function createPathLinkProvider(
 ) {
   return {
     provideLinks(y: number, callback: (links: PathLink[] | undefined) => void): void {
+      // xterm passes a 1-based y (its own OscLinkProvider reads lines.get(y - 1)); getLine is 0-based.
       const line = terminal.buffer.active.getLine(y - 1)?.translateToString(true) ?? '';
       detectPathLinks(line, { cwd: options.getCwd(), stat: options.stat, y, activate: options.activate })
         .then(links => callback(links.length > 0 ? links : undefined))
