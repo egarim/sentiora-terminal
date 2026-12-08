@@ -63,6 +63,16 @@ export interface Observation {
   idleMilliseconds: number;
 }
 
+/** A run of identically styled cells: text plus its SGR attributes (see ui/lib/paint.ts). */
+export interface StyledRun {
+  text: string;
+  fg: number | string | null;
+  bg: number | string | null;
+  bold: boolean;
+  underline: boolean;
+  inverse: boolean;
+}
+
 /** A whole rendered viewport. The runtime exposes no byte stream, so this is the unit of output. */
 export interface Frame {
   kind: 'snapshot' | 'frame' | 'lost';
@@ -82,6 +92,11 @@ export interface Frame {
   /** Lines that left the top of the viewport, recovered by the bridge. */
   scrolledOff: string[];
   lines: string[];
+  /**
+   * One array of styled runs per viewport row (T-SEN-11), present only when the runtime
+   * supplied them. `lines` stays the plain text; this is an addition for painting.
+   */
+  styledRows?: StyledRun[][];
   scrollbackLength: number;
   /** Present on the initial snapshot only. */
   scrollback?: string[];

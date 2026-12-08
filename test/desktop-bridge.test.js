@@ -13,6 +13,11 @@ import {
 } from './helpers/desktop.mjs';
 import { classify, SentioraError } from '../apps/desktop/bridge/errors.js';
 import { clampDimensions, COLS, ROWS, STALE_RETRY_LIMIT } from '../apps/desktop/bridge/protocol.js';
+import { EventEmitter } from 'node:events';
+import { SessionBridge } from '../apps/desktop/bridge/session-bridge.js';
+// The paint tests (T-SEN-11) run as part of this file so `npm test` includes them: the desktop
+// suite's file list is in package.json, which that task does not touch.
+import './desktop-paint.test.js';
 
 const opts = { timeout: 60000 };
 
@@ -793,5 +798,89 @@ test('the bridge can take a session over, exactly once', opts, async () => {
     );
   } finally {
     await backend.shutdown();
+  }
+});
+
+// T-SEN-11. The fake runtime fixture sends no styled rows, so this drives the bridge with an
+// in-process stand-in for the host pool whose runtime answers with exactly the frame under test.
+function stubPool(observations) {
+  const pool = new EventEmitter();
+  const base = {
+    sessionId: 'runtime-1', owner: 'owner-token', state: 'operational', running: true, exit: null,
+    cols: 20, rows: 2, writeErrors: 0, cursor: { x: 2, y: 0 }, screen: '\n',
+  };
+  let revision = 0;
+  // terminal.wait is held until the test has attached, so no frame is published before
+  // there is a subscriber to receive it.
+  let open;
+  pool.opened = new Promise(resolve => { open = resolve; });
+  pool.open = () => open();
+  const client = {
+    async call(method) {
+      if (method === 'terminal.wait') {
+        await pool.opened;
+        const next = observations.shift();
+        if (!next) return { ...base, revision, state: 'exited', running: false };
+        revision += 1;
+        return { ...base, revision, ...next };
+      }
+      if (method === 'terminal.close') return {};
+      return { ...base, revision };
+    },
+  };
+  const host = { id: 'host-1', client };
+  pool.runCreate = async fn => ({ host, result: await fn({ createSession: async () => ({ ...base, revision: 0 }) }) });
+  pool.release = async () => {};
+  pool.close = async () => {};
+  pool.hosts = [];
+  return pool;
+}
+
+test('styled rows survive bridge', opts, async () => {
+  const styledRow = { text: 'Hi', fg: 31, bg: 44, bold: true, underline: true, inverse: true };
+  const pool = stubPool([{ screen: 'Hi\n', styledRows: [[styledRow], []] }]);
+  const bridge = new SessionBridge({ pool });
+  try {
+    const session = await bridge.create({ command: 'fake', cols: 20, rows: 2 });
+    const subscription = bridge.attach(session.sessionId);
+    pool.open();
+    let frame;
+    for (let i = 0; i < 10 && frame?.lines?.[0] !== 'Hi'; i += 1) frame = await subscription.next();
+    subscription.detach();
+    assert.ok(frame, 'a frame was delivered');
+    assert.equal(frame.lines[0], 'Hi', 'the plain line is unchanged');
+    assert.deepEqual(frame.styledRows, [[styledRow], []]);
+    assert.deepEqual(frame.styledRows[0][0], styledRow);
+    // A late attach gets the styled rows in its snapshot too.
+    const late = bridge.attach(session.sessionId);
+    assert.deepEqual(late.snapshot.styledRows, [[styledRow], []]);
+    late.detach();
+  } finally {
+    await bridge.shutdown();
+  }
+});
+
+test('a frame without styled rows, or with malformed ones, carries plain lines only', opts, async () => {
+  const pool = stubPool([
+    { screen: 'one\n' },
+    { screen: 'two\n', styledRows: [[{ text: 7 }]] },
+  ]);
+  const bridge = new SessionBridge({ pool });
+  try {
+    const session = await bridge.create({ command: 'fake', cols: 20, rows: 2 });
+    const subscription = bridge.attach(session.sessionId);
+    pool.open();
+    const frames = [];
+    for (let i = 0; i < 10; i += 1) {
+      const frame = await subscription.next();
+      if (!frame) break;
+      frames.push(frame);
+      if (frame.lines[0] === 'two') break;
+    }
+    subscription.detach();
+    assert.deepEqual(frames.map(f => f.lines[0]), ['one', 'two']);
+    for (const frame of frames) assert.equal(Object.hasOwn(frame, 'styledRows'), false);
+  } finally {
+    await bridge.shutdown();
   }
 });
