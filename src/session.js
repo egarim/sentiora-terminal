@@ -21,6 +21,61 @@ export function plainTextOf(terminal){
   while(lines.length&&lines[lines.length-1]==='')lines.pop();
   return lines.length?lines.join('\r\n')+'\r\n':'';
 }
+// SGR colour parameters for one cell side: a 16-colour palette entry is its plain SGR code
+// (30-37/90-97, or 40-47/100-107 for background), anything richer is the parameter string
+// xterm would accept back ("38;5;196", "48;2;1;2;3"). null means the terminal default.
+function sgrColour(cell,background){
+  const base=background?40:30,ext=background?48:38;
+  const palette=background?cell.isBgPalette():cell.isFgPalette();
+  const rgb=background?cell.isBgRGB():cell.isFgRGB();
+  const colour=background?cell.getBgColor():cell.getFgColor();
+  if(palette){
+    if(colour<8)return base+colour;
+    if(colour<16)return base+60+colour-8;
+    return `${ext};5;${colour}`;
+  }
+  if(rgb)return `${ext};2;${(colour>>16)&255};${(colour>>8)&255};${colour&255}`;
+  return null;
+}
+const sameStyle=(a,b)=>a.fg===b.fg&&a.bg===b.bg&&a.bold===b.bold&&a.underline===b.underline&&a.inverse===b.inverse;
+// One viewport row as styled runs: consecutive cells with identical attributes merged into
+// {text,fg,bg,bold,underline,inverse}. The trailing continuation cell of a wide character
+// (width 0) carries no text and is skipped; trailing blank cells with default attributes are
+// dropped, as translateToString(true) drops them from the plain line.
+export function styledRowOf(line,cols){
+  const runs=[];
+  if(!line)return runs;
+  const cell=line.getCell(0);
+  let end=0;
+  const cells=[];
+  for(let x=0;x<cols;x++){
+    const c=line.getCell(x,cell);if(!c)break;
+    const width=c.getWidth();if(width===0)continue;
+    const style={fg:sgrColour(c,false),bg:sgrColour(c,true),bold:!!c.isBold(),underline:!!c.isUnderline(),inverse:!!c.isInverse()};
+    const chars=c.getChars()||' ';
+    cells.push({chars,style});
+    if(chars!==' '||style.fg!==null||style.bg!==null||style.underline||style.inverse)end=cells.length;
+  }
+  for(const {chars,style} of cells.slice(0,end)){
+    const last=runs[runs.length-1];
+    if(last&&sameStyle(last,style))last.text+=chars;
+    else runs.push({text:chars,...style});
+  }
+  return runs;
+}
+// The viewport as a desktop frame: the plain lines every consumer already reads (recording,
+// MCP and terminal.observe keep using these and only these) plus, alongside them, one array of
+// styled runs per row for a client that can paint attributes. Not part of the JSON-RPC
+// observation, so no existing response changes shape.
+export function styledFrameOf(terminal){
+  const b=terminal.buffer.active,lines=[],styledRows=[];
+  for(let i=0;i<terminal.rows;i++){
+    const line=b.getLine(b.baseY+i);
+    lines.push(line?.translateToString(true)??'');
+    styledRows.push(styledRowOf(line,terminal.cols));
+  }
+  return {lines,styledRows};
+}
 // A blocked wait holds a timer and a closure for as long as it lives. A connection that is destroyed
 // leaves its waits running (#109: 1,280 waiters with 0 connections), so the set is bounded here as
 // well as in the transport -- the session is the thing that actually accumulates them.
@@ -133,6 +188,9 @@ export class Session {
     const t=this.terminal,b=t.buffer.active;
     return {cols:t.cols,rows:t.rows,cursor:{x:b.cursorX,y:b.cursorY},screen:Array.from({length:t.rows},(_,i)=>b.getLine(b.baseY+i)?.translateToString(true)??'').join('\n')};
   }
+  // Plain lines plus styled rows of the current viewport (T-SEN-11). Deliberately separate
+  // from observationSync so terminal.observe/wait/stream keep their exact shape.
+  styledFrame(){return styledFrameOf(this.terminal);}
   // The full observation, synchronously. observe() is this after awaiting the write
   // chain; stream() needs it WITHOUT a second await, because every await is a point
   // where another request's continuation can run and change what gets reported.
