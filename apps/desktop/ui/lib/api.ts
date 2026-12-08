@@ -1,4 +1,5 @@
 import { parseError, readSse, type SseEvent } from './sse';
+import type { PathInfo } from './links';
 import type { Frame, Info, Observation, ResolvedAnimation, SessionDescriptor, Settings, Shell } from './types';
 
 /**
@@ -113,6 +114,19 @@ export const api = {
       `/sessions/${encodeURIComponent(sessionId)}/resize`,
       { method: 'POST', body: JSON.stringify({ cols, rows }) },
     ),
+
+  /** What is at an absolute path, for the output link menu; `null` when nothing is there. */
+  statPath: (path: string): Promise<PathInfo | null> =>
+    request<{ exists: boolean; kind: PathInfo['kind'] | null; mode: number }>('/fs/stat', {
+      method: 'POST',
+      body: JSON.stringify({ path }),
+    }).then(r => (r.exists && r.kind ? { kind: r.kind, mode: r.mode } : null)),
+  /**
+   * Opens an existing file or folder with the desktop's default handler. The bridge refuses
+   * missing paths and anything that could run, whatever this side asks for.
+   */
+  openPath: (path: string) =>
+    request<{ opened: string }>('/fs/open', { method: 'POST', body: JSON.stringify({ path }) }),
 };
 
 /** Subscribes to a stream and calls `onEvent` for each event. Returns a disposer. */

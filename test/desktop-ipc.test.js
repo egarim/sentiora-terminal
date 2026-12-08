@@ -8,7 +8,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { request as httpRequest } from 'node:http';
-import { writeFile, mkdir } from 'node:fs/promises';
+import { writeFile, mkdir, chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   createFakeBackend, temporaryDirectory, removeDirectory,
@@ -16,6 +16,9 @@ import {
 import { IpcServer, generateToken, INPUT_RATE_LIMIT } from '../apps/desktop/server/ipc.js';
 import { SettingsStore } from '../apps/desktop/bridge/settings.js';
 import { detectShells } from '../apps/desktop/bridge/shell-catalog.js';
+// T-SEN-12's link provider has no suite entry in package.json of its own; importing it here is
+// what runs it under `npm test`.
+import './desktop-links.test.js';
 
 const opts = { timeout: 60000 };
 
@@ -42,7 +45,7 @@ function raw(options, body) {
   });
 }
 
-async function startServer({ staticRoot = null, allowedOrigins = [], inputRateLimit = INPUT_RATE_LIMIT, runtimeArgs = [] } = {}) {
+async function startServer({ staticRoot = null, allowedOrigins = [], inputRateLimit = INPUT_RATE_LIMIT, runtimeArgs = [], opener } = {}) {
   const backend = await createFakeBackend({ runtimeArgs });
   const dir = await temporaryDirectory('sentiora-ipc-settings-');
   const settings = new SettingsStore({ path: join(dir, 'settings.json') });
@@ -50,6 +53,7 @@ async function startServer({ staticRoot = null, allowedOrigins = [], inputRateLi
   const token = generateToken();
   const server = new IpcServer({
     bridge: backend.bridge, settings, token, allowedOrigins, staticRoot, inputRateLimit,
+    ...(opener ? { opener } : {}),
   });
   const { url, port } = await server.listen();
   const bodies = [];
@@ -709,5 +713,100 @@ test('the UI can take a session over, and the capability dies with the first use
     for (const body of context.bodies) assert.doesNotMatch(body, /"takeover"\s*:\s*"(?!true|false)/);
   } finally {
     await context.stop();
+  }
+});
+
+// T-SEN-12: a clicked path is opened by the platform's default handler, through fs.open. The
+// opener is mocked: these assert what reaches it, and that a refusal never does.
+function mockOpener() {
+  const calls = [];
+  const opener = async path => { calls.push(path); };
+  return { calls, opener };
+}
+
+test('rejects missing path without opener', opts, async () => {
+  const { calls, opener } = mockOpener();
+  const harness = await startServer({ opener });
+  const dir = await temporaryDirectory('sentiora-ipc-open-');
+  try {
+    const missing = join(dir, 'nope', 'report.txt');
+    await assert.rejects(harness.server.handle('fs.open', missing), error => error.code === 'ENOENT');
+    // The same refusal over HTTP, with a status the UI can tell apart from "not allowed".
+    const response = await harness.call('POST', '/api/fs/open', { path: missing });
+    assert.equal(response.status, 404);
+    assert.equal(response.json.code, 'ENOENT');
+    assert.deepEqual(calls, []);
+  } finally {
+    await removeDirectory(dir);
+    await harness.stop();
+  }
+});
+
+test('opens existing folder via platform opener', opts, async () => {
+  const { calls, opener } = mockOpener();
+  const harness = await startServer({ opener });
+  const dir = await temporaryDirectory('sentiora-ipc-open-');
+  try {
+    const folder = join(dir, 'notes');
+    await mkdir(folder);
+    assert.deepEqual(await harness.server.handle('fs.open', folder), { opened: folder });
+    assert.deepEqual(calls, [folder]);
+  } finally {
+    await removeDirectory(dir);
+    await harness.stop();
+  }
+});
+
+test('fs.open opens a plain file but never anything that could run', opts, async () => {
+  const { calls, opener } = mockOpener();
+  const harness = await startServer({ opener });
+  const dir = await temporaryDirectory('sentiora-ipc-open-');
+  try {
+    const report = join(dir, 'report.txt');
+    await writeFile(report, 'ok\n');
+    const response = await harness.call('POST', '/api/fs/open', { path: report });
+    assert.equal(response.status, 200);
+    assert.deepEqual(calls, [report]);
+
+    // A script by extension, and an executable by mode bit (POSIX only: Windows has none).
+    const script = join(dir, 'run.sh');
+    await writeFile(script, 'echo hi\n');
+    await assert.rejects(harness.server.handle('fs.open', script), error => error.code === 'EACCES');
+    if (process.platform !== 'win32') {
+      const binary = join(dir, 'tool');
+      await writeFile(binary, 'x');
+      await chmod(binary, 0o755);
+      const refused = await harness.call('POST', '/api/fs/open', { path: binary });
+      assert.equal(refused.status, 403);
+      assert.equal(refused.json.code, 'EACCES');
+    }
+    // A relative path or a non-string is refused before anything is looked up.
+    await assert.rejects(harness.server.handle('fs.open', 'report.txt'), error => error.code === 'EINVAL');
+    await assert.rejects(harness.server.handle('fs.open', { path: report }), error => error.code === 'EINVAL');
+    assert.deepEqual(calls, [report]);
+  } finally {
+    await removeDirectory(dir);
+    await harness.stop();
+  }
+});
+
+test('fs.stat tells the link menu what is at a path, and needs the token', opts, async () => {
+  const harness = await startServer();
+  const dir = await temporaryDirectory('sentiora-ipc-stat-');
+  try {
+    const report = join(dir, 'report.txt');
+    await writeFile(report, 'ok\n');
+    const file = await harness.call('POST', '/api/fs/stat', { path: report });
+    assert.equal(file.status, 200);
+    assert.equal(file.json.exists, true);
+    assert.equal(file.json.kind, 'file');
+    assert.equal((await harness.call('POST', '/api/fs/stat', { path: dir })).json.kind, 'directory');
+    const missing = await harness.call('POST', '/api/fs/stat', { path: join(dir, 'missing') });
+    assert.equal(missing.json.exists, false);
+    const anonymous = await harness.call('POST', '/api/fs/open', { path: dir }, { authorization: 'Bearer wrong' });
+    assert.equal(anonymous.status, 401);
+  } finally {
+    await removeDirectory(dir);
+    await harness.stop();
   }
 });
