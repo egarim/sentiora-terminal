@@ -1,7 +1,8 @@
 import { useCallback, useEffect } from 'react';
 import { useTerminalSession, type PaneStatus } from '../lib/useTerminalSession';
 import { HistoryPanel } from './HistoryPanel';
-import type { Settings } from '../lib/types';
+import { CommandBlocks } from './CommandBlocks';
+import type { CommandBlockSession, Settings } from '../lib/types';
 import type { ThemeId } from '../theme';
 
 interface Props {
@@ -19,13 +20,21 @@ interface Props {
   onClosePane: (leafId: string) => void;
   /** Displace whoever holds input for this session (#4). */
   onTakeOver: (sessionId: string) => void;
+  /**
+   * OSC 133 command blocks for this pane (T-SEN-13). Absent or empty means the shell emits no
+   * marks, and the pane shows the classic line output.
+   */
+  session?: CommandBlockSession;
 }
+
+const NO_BLOCKS: CommandBlockSession = { blocks: [] };
 
 /** One terminal pane: the xterm.js viewport, its recovered history and its state banners. */
 export function TerminalView(props: Props) {
   const {
     leafId, sessionId, label, promptPattern, settings, themeId,
     active, showHistory, onStatus, onFocusPane, onToggleHistory, onClosePane, onTakeOver,
+    session = NO_BLOCKS,
   } = props;
 
   const report = useCallback(
@@ -137,7 +146,11 @@ export function TerminalView(props: Props) {
         />
       ) : null}
 
-      <div className="pane__terminal" ref={containerRef} />
+      {session.blocks.length > 0 ? <CommandBlocks blocks={session.blocks} label={label} /> : null}
+
+      {/* The classic line output. It stays mounted under the blocks view so the terminal keeps
+          its size and its input; it is only hidden while blocks are shown. */}
+      <div className="pane__terminal" ref={containerRef} hidden={session.blocks.length > 0} />
     </section>
   );
 }

@@ -418,6 +418,29 @@ CI cell: Node strips the types natively from v24, and `test:desktop` passes
 That is deliberate: the part of the viewer that can be *wrong* is covered while the interaction-test
 tooling (#19) is still undecided, and the components that remain are the parts a screenshot cannot
 verify anyway.
+
+### Command blocks from OSC 133 marks (T-SEN-13)
+
+`shell-integration/bash`, `shell-integration/zsh` and `shell-integration/pwsh` are snippets a user
+sources from their shell profile. They bracket each command with OSC 133 marks: `A` where the prompt
+starts, `B` where the command line starts, `C` where output starts, and `D;n` with the exit code —
+`$?` in bash and zsh (read in the first statement of the prompt hook, before anything resets it) and
+`$LASTEXITCODE` in PowerShell (`1` for a failed cmdlet that set no native exit code).
+
+`parseOsc133` in `src/shell-integration.js` turns marked output into `{blocks, lines}`: one block per
+command with its command string, output lines, exit code and the offsets it covers, and everything
+outside a block left as classic lines exactly as it arrived. Without a `C` the command is the text
+between `A` and `B`. A block that has no `D` yet is reported with `complete: false`. It is tested in
+`test/shell-integration.test.js`, which also runs the bash and zsh hooks when those shells exist.
+
+`CommandBlocks.tsx` renders each block's command and an exit-code badge that says the code in words.
+`TerminalView` shows it instead of the classic output when `session.blocks` is non-empty; the xterm
+viewport stays mounted underneath, hidden.
+
+**Not wired yet.** The bridge consumes `terminal.observe`, whose rendered screens have already
+consumed the OSC sequences, so no caller passes `session` today and every pane shows classic output.
+Feeding blocks needs the raw byte stream (`terminal.stream`, issue #27) in the bridge and
+`useTerminalSession`, which this task does not change.
 ## 8. BLOCKED: Tauri 2 packaging
 
 Issue #7 asks to "validate platform webview latency and packaging, document fallback if unsuitable".
