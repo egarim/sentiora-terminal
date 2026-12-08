@@ -129,6 +129,7 @@ test('the xterm provider reads the buffer line and hands back clickable path lin
   const provider = createPathLinkProvider(terminal, {
     getCwd: () => '/srv', stat: () => null, activate: link => clicked.push(link.path),
   });
+  // xterm calls provideLinks with a 1-based buffer y, as its own OscLinkProvider assumes.
   const provide = y => new Promise(resolveLinks => provider.provideLinks(y, resolveLinks));
 
   assert.equal(await provide(1), undefined);
