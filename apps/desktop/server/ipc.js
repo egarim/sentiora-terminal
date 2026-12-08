@@ -10,6 +10,9 @@
 //   2. It must never spawn an arbitrary command. POST /api/sessions accepts a
 //      shellId from the detected catalog or a validated absolute path -- not a
 //      command line. `command`/`args` in the request body are rejected outright.
+//      `fs.open` (T-SEN-12) hands an existing path to the platform's default
+//      handler, which is a launcher in its own right, so it refuses anything
+//      that could run: executables, scripts, bundles.
 //
 // Authentication is a per-launch bearer token on a loopback-only listener. The
 // token is handed out in the URL *fragment*, which browsers never transmit and
@@ -20,9 +23,10 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { spawn } from 'node:child_process';
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
-import { extname, join, normalize, resolve, sep } from 'node:path';
+import { basename, extname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import { detectShells, resolveShell, validateCustomShell } from '../bridge/shell-catalog.js';
 import { resolveAnimation } from '../bridge/settings.js';
 
@@ -31,6 +35,9 @@ const MAX_BODY_BYTES = 1 << 20; // 1 MiB: bounds a hostile or buggy client
 // far above any human or paste rate and far below a spin loop.
 const INPUT_RATE_LIMIT = 400;
 const INPUT_RATE_WINDOW_MS = 1000;
+// Opening a file starts another program, so clicks get a human-sized budget.
+const OPEN_RATE_LIMIT = 10;
+const OPEN_RATE_WINDOW_MS = 1000;
 
 // Errors are mapped to HTTP status by kind so the UI can distinguish "try again"
 // from "this session is gone" from "you are not allowed".
@@ -54,7 +61,50 @@ const STATUS_BY_KIND = {
   'shell-bridge-refused': 403,
   'readiness-timeout': 408,
   'pool-closed': 503,
+  'path-not-found': 404,
+  'path-refused': 403,
+  'invalid-path': 400,
+  'unknown-channel': 404,
 };
+
+// Kept equivalent to RUNNABLE_EXTENSIONS in ui/lib/links.ts: the menu offers only the folder for
+// these, and this list is what holds when a caller skips the menu. Mode bits cover Unix; Windows
+// has none, so the extension is the only signal there. `.app` is a macOS bundle `open` launches.
+const RUNNABLE_EXTENSIONS = new Set([
+  '.exe', '.com', '.bat', '.cmd', '.msi', '.msp', '.scr', '.pif', '.cpl', '.lnk', '.url', '.reg',
+  '.ps1', '.psm1', '.vbs', '.vbe', '.js', '.jse', '.mjs', '.cjs', '.wsf', '.wsh', '.hta', '.jar',
+  '.sh', '.bash', '.zsh', '.fish', '.csh', '.ksh', '.command', '.tool', '.py', '.pyw', '.pl', '.rb',
+  '.php', '.desktop', '.appimage', '.run', '.bin', '.app', '.pkg', '.deb', '.rpm', '.workflow',
+]);
+
+function pathError(kind, code, message) {
+  return Object.assign(new Error(message), { kind, code });
+}
+
+function isRunnable(path, info) {
+  const name = basename(path.replace(/[\\/]+$/, ''));
+  const dot = name.lastIndexOf('.');
+  if (dot > 0 && RUNNABLE_EXTENSIONS.has(name.slice(dot).toLowerCase())) return true;
+  return info.isFile() && (info.mode & 0o111) !== 0;
+}
+
+/**
+ * Hands a path to the desktop's default handler. The path is one argv entry and no shell is
+ * involved, so nothing in it is ever interpreted; callers have already refused runnable targets.
+ */
+export function openWithPlatform(path, platform = process.platform) {
+  const [command, args] = platform === 'win32' ? ['explorer.exe', [path]]
+    : platform === 'darwin' ? ['open', [path]]
+      : ['xdg-open', [path]];
+  return new Promise((resolveOpen, reject) => {
+    const child = spawn(command, args, { stdio: 'ignore', detached: true, windowsHide: true, shell: false });
+    child.once('error', reject);
+    child.once('spawn', () => {
+      child.unref();
+      resolveOpen();
+    });
+  });
+}
 
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -191,6 +241,7 @@ export class IpcServer {
   #eventClients = new Set();
   #inputRateLimit;
   #inputRateWindowMs;
+  #opener;
 
   constructor({
     bridge,
@@ -202,6 +253,7 @@ export class IpcServer {
     staticRoot = null,
     inputRateLimit = INPUT_RATE_LIMIT,
     inputRateWindowMs = INPUT_RATE_WINDOW_MS,
+    opener = openWithPlatform,
   }) {
     if (!bridge) throw new Error('IpcServer needs a SessionBridge');
     if (!settings) throw new Error('IpcServer needs a SettingsStore');
@@ -210,6 +262,7 @@ export class IpcServer {
     this.#token = token;
     this.#inputRateLimit = inputRateLimit;
     this.#inputRateWindowMs = inputRateWindowMs;
+    this.#opener = opener;
     this.host = host;
     this.requestedPort = port;
     this.port = null;
@@ -342,6 +395,15 @@ export class IpcServer {
       // mapping for it and answers 500. The sibling session route below already
       // awaits; this one did not, so every typed create error was misreported.
       if (route === 'sessions' && method === 'POST') return await this.#createSession(request, response);
+      if ((route === 'fs/open' || route === 'fs/stat') && method === 'POST') {
+        const body = await readBody(request);
+        if (route === 'fs/open'
+          && !this.#rate.allow('fs.open', OPEN_RATE_LIMIT, OPEN_RATE_WINDOW_MS)) {
+          return sendJson(response, 429, { error: 'open rate limit exceeded', kind: 'rate-limited' });
+        }
+        const result = await this.handle(route === 'fs/open' ? 'fs.open' : 'fs.stat', body.path);
+        return sendJson(response, 200, result);
+      }
       if (route === 'events' && method === 'GET') {
         const client = openEventStream(response, { onClose: () => this.#eventClients.delete(client) });
         this.#eventClients.add(client);
@@ -355,8 +417,45 @@ export class IpcServer {
       return sendJson(response, 404, { error: `no such endpoint: ${path}` });
     } catch (error) {
       const status = error.status ?? STATUS_BY_KIND[error.kind] ?? 400;
-      return sendJson(response, status, { error: error.message, kind: error.kind ?? 'error' });
+      return sendJson(response, status, {
+        error: error.message, kind: error.kind ?? 'error', ...(error.code ? { code: error.code } : {}),
+      });
     }
+  }
+
+  /**
+   * Named IPC calls that are not tied to a session. The HTTP routes above call these, and so can
+   * an in-process host.
+   *
+   *   fs.stat(path) -> { path, exists, kind, mode }
+   *   fs.open(path) -> { opened: path }; rejects ENOENT for a missing path and EACCES for one
+   *                    that could run, and in both cases the opener is never called.
+   */
+  async handle(channel, ...args) {
+    if (channel === 'fs.stat') {
+      const path = checkedPath(args[0]);
+      const info = await stat(path).catch(() => null);
+      if (!info) return { path, exists: false, kind: null, mode: 0 };
+      return { path, exists: true, kind: kindOf(info), mode: info.mode & 0o7777 };
+    }
+    if (channel === 'fs.open') {
+      const path = checkedPath(args[0]);
+      const info = await stat(path).catch(error => {
+        if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {
+          throw pathError('path-not-found', 'ENOENT', `no such file or folder: ${path}`);
+        }
+        throw pathError('path-refused', error.code ?? 'EACCES', `cannot read ${path}: ${error.message}`);
+      });
+      if (!info.isFile() && !info.isDirectory()) {
+        throw pathError('path-refused', 'EACCES', `not a regular file or folder: ${path}`);
+      }
+      if (isRunnable(path, info)) {
+        throw pathError('path-refused', 'EACCES', `refusing to open something that could run: ${path}; open its folder instead`);
+      }
+      await this.#opener(path);
+      return { opened: path };
+    }
+    throw pathError('unknown-channel', 'ENOSYS', `no such IPC channel: ${channel}`);
   }
 
   #info() {
@@ -573,6 +672,24 @@ export class IpcServer {
     createReadStream(target).pipe(response);
     return undefined;
   }
+}
+
+function checkedPath(path) {
+  if (typeof path !== 'string' || path === '' || path.includes('\0') || path.length > 4096) {
+    throw pathError('invalid-path', 'EINVAL', 'path must be a non-empty string');
+  }
+  // Relative paths are resolved by the UI against the session folder; here one would silently
+  // mean "relative to wherever the bridge was started", which is never what was clicked.
+  if (!isAbsolute(path)) {
+    throw pathError('invalid-path', 'EINVAL', `path must be absolute: ${path}`);
+  }
+  return path;
+}
+
+function kindOf(info) {
+  if (info.isFile()) return 'file';
+  if (info.isDirectory()) return 'directory';
+  return 'other';
 }
 
 export { INPUT_RATE_LIMIT, INPUT_RATE_WINDOW_MS, MAX_BODY_BYTES, STATUS_BY_KIND };
