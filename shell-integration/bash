@@ -1,0 +1,25 @@
+# Sentiora shell integration for bash (T-SEN-13): OSC 133 command marks.
+# Source it from ~/.bashrc:  . /path/to/sentiora-terminal/shell-integration/bash
+#
+#   OSC 133;A   prompt starts (printed from PROMPT_COMMAND)
+#   OSC 133;B   prompt ends, the command line starts (end of PS1)
+#   OSC 133;C   the command was accepted, its output starts (PS0, bash 4.4+)
+#   OSC 133;D;n the previous command finished with exit code n ($?)
+
+[[ $- == *i* ]] || return 0
+[[ -n "${__sentiora_integration:-}" ]] && return 0
+__sentiora_integration=1
+
+__sentiora_precmd() {
+  # First statement, so $? is still the exit code of the command that just ran.
+  builtin printf '\033]133;D;%s\007' "$?"
+  builtin printf '\033]133;A\007'
+  if [[ "$PS1" != *'133;B'* ]]; then
+    PS1="${PS1}"'\[\033]133;B\007\]'
+  fi
+}
+
+# Run before anything else in PROMPT_COMMAND, so no other hook resets $? first.
+PROMPT_COMMAND="__sentiora_precmd${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+# PS0 is printed, not edited, so it takes no \[ \] guards.
+PS0="${PS0:-}"'\033]133;C\007'
