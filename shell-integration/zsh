@@ -1,0 +1,29 @@
+# Sentiora shell integration for zsh (T-SEN-13): OSC 133 command marks.
+# Source it from ~/.zshrc:  . /path/to/sentiora-terminal/shell-integration/zsh
+#
+#   OSC 133;A   prompt starts (precmd)
+#   OSC 133;B   prompt ends, the command line starts (end of PS1)
+#   OSC 133;C   the command was accepted, its output starts (preexec)
+#   OSC 133;D;n the previous command finished with exit code n ($?)
+
+[[ -o interactive ]] || return 0
+[[ -n "${__sentiora_integration:-}" ]] && return 0
+typeset -g __sentiora_integration=1
+
+__sentiora_precmd() {
+  # First statement, so $? is still the exit code of the command that just ran.
+  builtin printf '\033]133;D;%s\007' "$?"
+  builtin printf '\033]133;A\007'
+  if [[ "$PS1" != *'133;B'* ]]; then
+    PS1="${PS1}%{"$'\033]133;B\007'"%}"
+  fi
+}
+
+__sentiora_preexec() {
+  builtin printf '\033]133;C\007'
+}
+
+# Ahead of every other precmd hook, so none of them resets $? first.
+typeset -ga precmd_functions preexec_functions
+precmd_functions=(__sentiora_precmd ${precmd_functions:#__sentiora_precmd})
+preexec_functions+=(__sentiora_preexec)

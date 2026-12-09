@@ -103,6 +103,24 @@ export interface Frame {
   describe?: SessionDescriptor;
 }
 
+/**
+ * One command bracketed by OSC 133 marks (T-SEN-13), as produced by parseOsc133 in
+ * src/shell-integration.js. `exitCode` is null while the command is still running.
+ */
+export interface CommandBlock {
+  command: string;
+  output: string[];
+  exitCode: number | null;
+  start: number;
+  end: number;
+  complete: boolean;
+}
+
+/** What a pane knows about shell-integration marks: empty when the shell emits none. */
+export interface CommandBlockSession {
+  blocks: CommandBlock[];
+}
+
 export interface HostInfo {
   id: string;
   active: number;
