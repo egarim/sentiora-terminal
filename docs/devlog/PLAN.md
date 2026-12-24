@@ -23,14 +23,16 @@ voice or face track; everything on the screen comes from the kit.
 
 ## The format of an episode
 
-1. **Cold open (5 s).** The day's worst moment, out of context: a red test, a silly error.
-2. **The mission (10 s).** One sentence on what we're building today.
-3. **The build (30 to 45 s).** Sped-up terminal clips with captions from the mascot.
-4. **Bug of the day (10 s).** Presented as a wanted poster.
-5. **Scoreboard (5 s).** Tests passing, commits, bugs caught, coffees (owner-supplied).
-6. **Cliffhanger (5 s).** What breaks tomorrow.
+Owner's direction after the first cut: **a normal presentation with the code at the side**. About a
+minute, one idea per slide:
 
-### Running jokes
+- **Left:** the real code or diff, with the lines being discussed highlighted.
+- **Right:** what it does, as footage of the app or real command output.
+- **Below:** one sentence, with the mascot small beside it. It turns from grey to color when the fix lands.
+
+The order is the problem, the cause, why it was missed, the fix, the proof, and what's next.
+
+### Running jokes (light touch, mostly in the voice track)
 
 - **Mascot captions** react to real events: a failure ("I meant to do that"), a long test run (it
   falls asleep), a green suite (undeserved celebration).

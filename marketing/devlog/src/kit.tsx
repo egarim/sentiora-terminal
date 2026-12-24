@@ -1,6 +1,6 @@
 // The reusable parts of an episode: palette, mascot, terminal window, captions.
 import type { CSSProperties, ReactNode } from 'react';
-import { AbsoluteFill, Easing, interpolate, OffthreadVideo, spring, staticFile, useCurrentFrame, useVideoConfig } from 'remotion';
+import { AbsoluteFill, Easing, Freeze, interpolate, OffthreadVideo, spring, staticFile, useCurrentFrame, useVideoConfig } from 'remotion';
 
 export const C = {
   bg: '#101216', panel: '#191c23', line: '#363b47', text: '#eceef2', grey: '#8b909c', dim: '#5b606c',
@@ -53,50 +53,98 @@ export const Mascot = ({ mood, color = C.grey, size }: { mood: Mood; color?: str
   );
 };
 
-/** The mascot plus what it says. */
-export const Narrator = ({ mood, color, children, delay = 10, row = false }: { mood: Mood; color?: string; children: ReactNode; delay?: number; row?: boolean }) => {
-  const tall = useTall() || row; const pop = usePop(delay);
-  return (
-    <div style={{ display: 'flex', flexDirection: tall ? 'row' : 'column', alignItems: 'center', gap: tall ? 36 : 28 }}>
-      <div style={{
-        order: tall ? 2 : 0, position: 'relative', background: C.text, color: C.bg, borderRadius: 18, padding: tall ? '30px 36px' : '26px 32px',
-        fontSize: tall ? 46 : 42, fontWeight: 700, lineHeight: 1.2, maxWidth: tall ? 620 : 480, transform: `scale(${pop})`, transformOrigin: tall ? 'left center' : 'center bottom',
-      }}>
-        {children}
-        <div style={{ position: 'absolute', width: 26, height: 26, background: C.text, transform: 'rotate(45deg)', ...(tall ? { left: -11, top: '45%' } : { bottom: -11, left: '46%' }) }} />
-      </div>
-      <Mascot mood={mood} color={color} size={tall ? 240 : 250} />
-    </div>
-  );
-};
-
 /** Real footage: the top left of the app's terminal pane, cropped so the text is readable on a phone. */
 const CROP = { x: 261, y: 99, w: 800, videoW: 1600 };
-export const Footage = ({ clip, from, rate = 1, width, label, zoom = 1, focusY = 0, style }: { clip: string; from: number; rate?: number; width: number; label?: string; zoom?: number; focusY?: number; style?: CSSProperties }) => {
+/** `hold` is the second of the clip to freeze on, so a finished screen can stay up while it is explained. */
+export const Footage = ({ clip, from, hold, rate = 1, width, height, zoom = 1, focusY = 0, label }: { clip: string; from: number; hold?: number; rate?: number; width: number; height: number; zoom?: number; focusY?: number; label?: string }) => {
   const { fps } = useVideoConfig(); const s = (width / CROP.w) * zoom;
+  const stop = hold === undefined ? Infinity : Math.round(((hold - from) / rate) * fps);
   return (
-    <div style={{ width, height: width * 0.75, position: 'relative', overflow: 'hidden', background: C.bg, ...style }}>
-      <OffthreadVideo muted src={staticFile(clip)} startFrom={Math.round(from * fps)} playbackRate={rate} style={{ position: 'absolute', width: CROP.videoW * s, left: -CROP.x * s, top: -(CROP.y + focusY) * s, maxWidth: 'none' }} />
-      {label ? <div style={{ position: 'absolute', right: 20, bottom: 18, fontFamily: MONO, fontSize: 30, background: C.panel, border: `2px solid ${C.line}`, borderRadius: 8, padding: '6px 14px' }}>{label}</div> : null}
+    <div style={{ width, height, position: 'relative', overflow: 'hidden', background: C.bg }}>
+      <Freeze frame={Number.isFinite(stop) ? stop : 0} active={frame => frame >= stop}>
+        <OffthreadVideo muted src={staticFile(clip)} startFrom={Math.round(from * fps)} playbackRate={rate} style={{ position: 'absolute', width: CROP.videoW * s, left: -CROP.x * s, top: -(CROP.y + focusY) * s, maxWidth: 'none' }} />
+      </Freeze>
+      {label ? <div style={{ position: 'absolute', right: 18, bottom: 16, fontFamily: MONO, fontSize: 28, background: C.panel, border: `2px solid ${C.line}`, borderRadius: 8, padding: '5px 14px' }}>{label}</div> : null}
     </div>
   );
 };
 
-export const Window = ({ children, title = 'Sentiora' }: { children: ReactNode; title?: string }) => (
-  <div style={{ borderRadius: 14, overflow: 'hidden', border: `2px solid ${C.line}`, background: C.panel }}>
-    <div style={{ height: 52, display: 'flex', alignItems: 'center', padding: '0 20px', fontSize: 24, fontWeight: 600, color: C.grey }}>{title}</div>
-    {children}
+export const Panel = ({ title, width, height, children }: { title: string; width: number; height: number; children: ReactNode }) => (
+  <div style={{ width, borderRadius: 12, overflow: 'hidden', border: `2px solid ${C.line}`, background: '#14161b', boxSizing: 'content-box' }}>
+    <div style={{ height: 50, display: 'flex', alignItems: 'center', padding: '0 22px', fontSize: 24, fontFamily: MONO, color: C.grey, background: C.panel }}>{title}</div>
+    <div style={{ height, position: 'relative', overflow: 'hidden' }}>{children}</div>
   </div>
 );
 
-/** Terminal on one side, narrator on the other; stacked when vertical. */
-export const Split = ({ headline, window, narrator }: { headline: ReactNode; window: (width: number) => ReactNode; narrator: ReactNode }) => {
-  const tall = useTall();
+const TOKEN = /(\/\/.*$)|('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")|(\$\{e\}\d+m)|\b(const|return|async|await|case|test|expect|new|true|false|null|this)\b|([A-Za-z_]\w*)(?=\()/g;
+const paint = (text: string): ReactNode[] => {
+  const out: ReactNode[] = []; let at = 0;
+  for (const m of text.matchAll(TOKEN)) {
+    out.push(text.slice(at, m.index));
+    const color = m[1] ? C.grey : m[2] ? C.green : m[3] ? C.amber : m[4] ? C.purple : C.blue;
+    out.push(<span key={m.index} style={{ color }}>{m[0]}</span>);
+    at = m.index + m[0].length;
+  }
+  return [...out, text.slice(at)];
+};
+
+/**
+ * Real code. A line starting with `+` or `-` is a diff line. `steps` lists which lines are being
+ * talked about from which frame on; the others dim.
+ */
+export const Code = ({ lines, steps, size }: { lines: string[]; steps: [frame: number, first: number, last: number][]; size: number }) => {
+  const frame = useCurrentFrame(); const step = [...steps].reverse().find(([from]) => frame >= from);
+  const mix = step ? ease(frame, step[0], step[0] + 10) : 0;
   return (
-    <Stage>
-      <div style={{ position: 'absolute', left: tall ? 50 : 80, right: tall ? 50 : 80, top: tall ? 170 : 54, fontSize: tall ? 76 : 64, fontWeight: 800, lineHeight: 1.08, letterSpacing: -1.5 }}>{headline}</div>
-      <div style={{ position: 'absolute', left: tall ? 50 : 80, top: tall ? 420 : 160 }}><Window>{window(tall ? 976 : 1080)}</Window></div>
-      <div style={{ position: 'absolute', ...(tall ? { left: 70, bottom: 190 } : { left: 1240, width: 600, bottom: 90, display: 'flex', justifyContent: 'center' }) }}>{narrator}</div>
+    <div style={{ padding: '20px 0', fontFamily: MONO, fontSize: size, lineHeight: 1.52, whiteSpace: 'pre' }}>
+      {lines.map((line, i) => {
+        const sign = /^[+-] /.test(line) ? line[0] : ' '; const on = step && i >= step[1] && i <= step[2];
+        const tint = sign === '+' ? 'rgba(168,224,110,0.15)' : sign === '-' ? 'rgba(255,107,112,0.15)' : on ? 'rgba(143,176,255,0.13)' : 'transparent';
+        return (
+          <div key={i} style={{ minHeight: '1.52em', padding: '0 22px', background: tint, opacity: !step || on ? 1 : 1 - 0.62 * mix }}>
+            <span style={{ color: sign === '+' ? C.green : sign === '-' ? C.red : 'transparent' }}>{sign} </span>{paint(/^[+-] /.test(line) || line.startsWith('  ') ? line.slice(2) : line)}
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
+/** Text output copied from a real run: the command types itself, then the output appears. */
+export const Output = ({ command, lines, size, delay = 10 }: { command: string; lines: ReactNode[]; size: number; delay?: number }) => {
+  const frame = useCurrentFrame(); const typed = Math.max(0, Math.floor((frame - delay) * 1.2)); const done = delay + command.length / 1.2 + 14;
+  return (
+    <div style={{ padding: '20px 24px', fontFamily: MONO, fontSize: size, lineHeight: 1.52, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+      <div><span style={{ color: C.purple }}>$ </span>{command.slice(0, typed)}</div>
+      {frame > done ? lines.map((line, i) => <div key={i} style={{ marginTop: 10 }}>{line}</div>) : null}
+    </div>
+  );
+};
+
+/** One slide: title, code beside the result, and one sentence. Stacked when vertical. */
+export const Slide = ({ title, file, lines, steps, result, resultTitle, note, noteAt = 60, mood = 'flat', color, page }: {
+  title: string; file: string; lines: string[]; steps: [frame: number, first: number, last: number][]; result: (width: number, height: number, tall: boolean) => ReactNode; resultTitle: string;
+  note: ReactNode; noteAt?: number; mood?: Mood; color?: string; page: string;
+}) => {
+  const tall = useTall(); const pop = ease(useCurrentFrame(), noteAt, noteAt + 14);
+  const box = tall ? { code: [976, 580], out: [976, 620] } : { code: [980, 590], out: [736, 590] };
+  // As large as fits: the font's advance is 0.55 em, and every line has a two character gutter.
+  const longest = Math.max(...lines.map(line => line.length)) + 1;
+  const size = Math.floor(Math.min(36, (box.code[0]! - 44) / (0.55 * longest), (box.code[1]! - 40) / (1.52 * lines.length)));
+  return (
+    <Stage style={{ padding: tall ? '120px 50px 0' : '58px 80px 0' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+        <div style={{ fontSize: tall ? 66 : 62, fontWeight: 750, letterSpacing: -1.5 }}>{title}</div>
+        <div style={{ fontSize: 28, color: C.grey, flexShrink: 0 }}>{page}</div>
+      </div>
+      <div style={{ display: 'flex', flexDirection: tall ? 'column' : 'row', gap: tall ? 28 : 36, marginTop: tall ? 40 : 38 }}>
+        <Panel title={file} width={box.code[0]!} height={box.code[1]!}><Code lines={lines} steps={steps} size={size} /></Panel>
+        <Panel title={resultTitle} width={box.out[0]!} height={box.out[1]!}>{result(box.out[0]!, box.out[1]!, tall)}</Panel>
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 34, marginTop: tall ? 40 : 34 }}>
+        <Mascot mood={mood} color={color} size={tall ? 130 : 112} />
+        <div style={{ opacity: pop, fontSize: tall ? 42 : 40, fontWeight: 550, lineHeight: 1.3, maxWidth: tall ? 800 : 1560, textWrap: 'balance' }}>{note}</div>
+      </div>
     </Stage>
   );
 };
