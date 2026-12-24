@@ -1,0 +1,21 @@
+{
+  "name": "@sentiora/devlog",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Marketing devlog videos. Never shipped with the product.",
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.551",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remotion": "4.0.551"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "typescript": "5.9.3"
+  }
+}
