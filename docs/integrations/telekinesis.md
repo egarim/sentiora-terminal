@@ -90,8 +90,8 @@ result. Error codes are explained in §5.
 | `terminal.handover` | `sessionId`, `owner` | `owner` | `-32000`, `-32003` |
 
 `terminal.create`, `terminal.observe`, `terminal.wait` and `terminal.resize` also accept `styled: true`,
-which adds `styledRows` to the observation, and `blocks: true`, which adds `blocksVersion`. Without them
-the response has exactly the fields above. `blocksVersion` changes when a command starts or ends, which is
+which adds `styledRows` to the observation, and `blocks: true`, which adds `blocksVersion`
+and `lastCommand` (`id`, `exitCode`, `complete`, or null). Without them the response has exactly the fields above. `blocksVersion` changes when a command starts or ends, which is
 when `terminal.blocks` is worth calling again.
 
 Some fields appear only in certain cases. `terminal.create` adds `childMailbox` and `parent` when

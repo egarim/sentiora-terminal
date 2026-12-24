@@ -52,9 +52,11 @@ test('a running command is reported as running, and the version changes at both 
   assert.equal(blocks.version, 0);
   await write(`${prompt}sleep 9\r\n${mark('C')}`);
   assert.equal(blocks.version, 1);
+  assert.deepEqual(blocks.last, { id: 1, exitCode: null, complete: false });
   assert.deepEqual([blocks.list()[0].complete, blocks.list()[0].exitCode], [false, null]);
   await write(mark('D;130'));
   assert.equal(blocks.version, 2);
+  assert.deepEqual(blocks.last, { id: 1, exitCode: 130, complete: true });
   assert.deepEqual([blocks.list()[0].complete, blocks.list()[0].exitCode], [true, 130]);
 });
 
@@ -135,6 +137,36 @@ test('real bash, real PTY: commands reach the desktop with their exit codes', { 
     assert.deepEqual(blocks.map(b => [b.command, b.output, b.exitCode]), [['echo one', ['one'], 0], ['false', [], 1]]);
     assert.equal(setup.profile, '~/.bashrc');
     assert.ok(setup.line.includes('shell-integration'));
+  } finally {
+    await backend.shutdown();
+  }
+});
+
+const zsh = ['/bin/zsh', '/usr/bin/zsh'].find(path => existsSync(path));
+
+test('real zsh, real PTY: commands reach the desktop with their exit codes', { timeout: 60000, skip: (process.platform === 'win32' || !zsh) && 'needs zsh' }, async () => {
+  const backend = await createRealBackend();
+  try {
+    const { bridge } = backend;
+    // -f skips the machine's own startup files; the snippet is sourced by hand, as from ~/.zshrc.
+    const { sessionId: id } = await bridge.create({ command: zsh, args: ['-f', '-i'], cols: 80, rows: 12, shell: { id: 'zsh', family: 'zsh', promptPattern: null } });
+    const until = async count => {
+      const deadline = Date.now() + 20000;
+      while (Date.now() < deadline) {
+        const list = await bridge.blocks(id);
+        if (list.blocks.filter(b => b.complete).length >= count) return list;
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      throw Error(`never saw ${count} finished commands: ${(await bridge.observe(id)).screen}`);
+    };
+    await bridge.waitUntil(id, observation => /[%#]/.test(observation.screen), { timeoutMs: 20000 });
+    await bridge.type(id, `. '${snippet('zsh')}'\r`);
+    await bridge.type(id, 'echoo\x7f one\r');
+    await until(1);
+    await bridge.type(id, 'false\r');
+    const { blocks, setup } = await until(2);
+    assert.deepEqual(blocks.map(b => [b.command, b.output, b.exitCode]), [['echo one', ['one'], 0], ['false', [], 1]]);
+    assert.equal(setup.profile, '~/.zshrc');
   } finally {
     await backend.shutdown();
   }

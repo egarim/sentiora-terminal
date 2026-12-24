@@ -471,8 +471,8 @@ export class IpcServer {
       hosts: this.#bridge.hosts,
       runtime: this.#bridge.runtimeInfo,
       limits: this.#bridge.limits,
-      // Declared so PR2 can wire typed animation events through this transport
-      // without changing it.
+      // None are sent: the UI derives its events from the frames (ui/lib/mascot.ts). The field
+      // stays for a later event that a frame cannot carry.
       animationEvents: [],
     };
   }

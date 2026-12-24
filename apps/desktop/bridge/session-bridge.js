@@ -83,6 +83,7 @@ class Record {
     // Changes when a command starts or ends (T-SEN-13). Only the number travels in frames: a frame
     // can be coalesced away, and the UI asks for the blocks when it is showing them.
     this.blocksVersion = 0;
+    this.lastCommand = null; // {id, exitCode, complete}: what the mascot and status bar show
     this.scrollback = [];
     this.subscribers = new Set();
     this.seq = 0;
@@ -363,6 +364,7 @@ export class SessionBridge extends EventEmitter {
     record.lines = next;
     record.styledRows = validStyledRows(observation.styledRows);
     record.blocksVersion = Number.isSafeInteger(observation.blocksVersion) ? observation.blocksVersion : record.blocksVersion;
+    if (observation.lastCommand !== undefined) record.lastCommand = observation.lastCommand;
     record.cols = observation.cols;
     record.rows = observation.rows;
     // Carried in every frame: without it the UI cannot show where the child's
@@ -396,6 +398,7 @@ export class SessionBridge extends EventEmitter {
       lines: record.lines,
       ...(record.styledRows ? { styledRows: record.styledRows } : {}),
       blocksVersion: record.blocksVersion,
+      lastCommand: record.lastCommand,
       scrollbackLength: record.scrollback.length,
     };
     for (const subscriber of record.subscribers) this.#deliver(subscriber, frame);
@@ -461,6 +464,7 @@ export class SessionBridge extends EventEmitter {
       lines: record.lines,
       ...(record.styledRows ? { styledRows: record.styledRows } : {}),
       blocksVersion: record.blocksVersion,
+      lastCommand: record.lastCommand,
       // Bounded: handed over as a copy so the consumer cannot mutate the ring.
       scrollback: record.scrollback.slice(-this.#scrollbackLimit),
       scrollbackLength: record.scrollback.length,
