@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { CommandBlocks } from './command-blocks.js';
 import { Recording } from './recording.js';
 // Upper bound on how long close() waits for the emulator write chain to settle.
 // Normally the chain is already resolved and this timer is cleared immediately;
@@ -117,7 +118,9 @@ export class Session {
     // file exists, owner-only, before any command runs. Null when the caller asked for none.
     this.durable=options.durable??null;
     this.durableError=null;
+    this.blocks=new CommandBlocks(terminal);
     this.subscriptions=[
+      this.blocks,
       // A rejected emulator write must not poison `pending`: observe(), input(),
       // wait(), resize() and close() all await it, so one bad chunk would make the
       // session permanently unobservable and -- because close() awaits it too --
@@ -204,10 +207,15 @@ export class Session {
   }
   // `styled` adds the styled rows, read in the same synchronous block as the screen: an await
   // between the two could pair one revision's text with another's colours.
-  async observe({styled=false}={}){
+  // `blocks` adds only their version: the blocks themselves come from commandBlocks().
+  async observe({styled=false,blocks=false}={}){
     await this.pending;
     const observation=this.observationSync();
-    return styled?{...observation,styledRows:this.styledFrame().styledRows}:observation;
+    return {...observation,...(styled?{styledRows:this.styledFrame().styledRows}:{}),...(blocks?{blocksVersion:this.blocks.version}:{})};
+  }
+  async commandBlocks(){
+    await this.pending;
+    return {sessionId:this.id,version:this.blocks.version,dropped:this.blocks.dropped,blocks:this.blocks.list()};
   }
   /**
    * The error for a token that is not this session's owner.

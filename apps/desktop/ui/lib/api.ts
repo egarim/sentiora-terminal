@@ -1,6 +1,6 @@
 import { parseError, readSse, type SseEvent } from './sse';
 import type { PathInfo } from './links';
-import type { Frame, Info, Observation, ResolvedAnimation, SessionDescriptor, Settings, Shell } from './types';
+import type { CommandBlockList, Frame, Info, Observation, ResolvedAnimation, SessionDescriptor, Settings, Shell } from './types';
 
 /**
  * Client for the loopback bridge API.
@@ -89,6 +89,7 @@ export const api = {
     request<{ closed: boolean }>(`/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }),
   observe: (sessionId: string) =>
     request<{ session: Observation }>(`/sessions/${encodeURIComponent(sessionId)}`).then(r => r.session),
+  blocks: (sessionId: string) => request<CommandBlockList>(`/sessions/${encodeURIComponent(sessionId)}/blocks`),
   sendText: (sessionId: string, text: string) =>
     request<{ revision: number; writeErrors: number }>(`/sessions/${encodeURIComponent(sessionId)}/input`, {
       method: 'POST',

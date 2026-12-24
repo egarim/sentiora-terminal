@@ -423,6 +423,12 @@ test('AUTH-12 the session list is observation, and needs observe', async t => {
   assert.equal(refused.error.code, -32001);
   assert.match(refused.error.message, /Insufficient scope: terminal\.list requires observe/);
 
+  // The same for command blocks, which carry output that may have left the screen (T-SEN-13).
+  client.send({ jsonrpc: '2.0', id: 3, method: 'terminal.blocks', params: { sessionId: session.sessionId } });
+  const blocks = await client.next();
+  assert.equal(blocks.error?.code, -32001);
+  assert.match(blocks.error.message, /Insufficient scope: terminal\.blocks requires observe/);
+
   // The positive control: an observe token still gets its own session, and only its own.
   const observe = await runtime.call('terminal.grant', {
     sessionId: session.sessionId, owner: session.owner, scopes: ['observe'], ttlMs: 60000,
