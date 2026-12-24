@@ -88,6 +88,9 @@ result. Error codes are explained in §5.
 | `terminal.takeover` | `sessionId`, `capability` | `owner` | `-32000`, `-32001`, `-32003` |
 | `terminal.handover` | `sessionId`, `owner` | `owner` | `-32000`, `-32003` |
 
+`terminal.create`, `terminal.observe`, `terminal.wait` and `terminal.resize` also accept `styled: true`,
+which adds `styledRows` to the observation. Without it the response has exactly the fields above.
+
 Some fields appear only in certain cases. `terminal.create` adds `childMailbox` and `parent` when
 `parent` was given, and `takeover` when `takeover: true` was given. `terminal.run` adds
 `recordError` when the recording file could not be written. Only `command` is required for

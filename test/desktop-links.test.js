@@ -65,8 +65,9 @@ test('marks existing relative path only', async () => {
 test('classifies file and folder actions', async () => {
   const { stat } = fsStub({ '/srv/report.txt': FILE, '/srv/notes': DIR });
   const file = await getPathActions('/srv/report.txt', stat);
-  assert.ok(file.includes('open-file'));
-  assert.ok(!file.includes('open-folder'));
+  // #191: "Open folder, plus Open file for files".
+  assert.deepEqual(file, ['open-file', 'open-folder']);
+  assert.equal(actionTarget('/srv/report.txt', 'open-folder', FILE), '/srv');
   const folder = await getPathActions('/srv/notes', stat);
   assert.ok(folder.includes('open-folder'));
   assert.ok(!folder.includes('open-file'));
@@ -138,4 +139,11 @@ test('the xterm provider reads the buffer line and hands back clickable path lin
   assert.deepEqual(links[0].range, { start: { x: 7, y: 2 }, end: { x: 21, y: 2 } });
   links[0].activate({}, links[0].text);
   assert.deepEqual(clicked, ['/tmp/report.txt']);
+});
+
+test('a home path is marked without being resolved against the session folder', async () => {
+  const { stat, calls } = fsStub({});
+  const links = await detectPathLinks('see ~/notes/a.txt', { cwd: '/srv', stat });
+  assert.deepEqual(links.map(link => link.path), ['~/notes/a.txt']);
+  assert.deepEqual(calls, []);
 });
