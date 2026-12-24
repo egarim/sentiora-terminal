@@ -31,6 +31,8 @@ const view = { width: 1600, height: 900, scale: 1, fontSize: 24, ...scene.view }
 await settings.updateAndSave({
   onboarding: { completed: true },
   layout: { restoreTabs: false },
+  // A scene may set other options a user could choose, such as the animation preset.
+  ...scene.settings,
   appearance: { themeSource: 'dark', fontSize: view.fontSize, fontFamily: 'Ubuntu Sans Mono, Noto Sans Mono CJK SC, Noto Color Emoji, monospace' },
 });
 const backend = await createRealBackend();
@@ -79,7 +81,7 @@ try {
   const wait = ms => page.waitForTimeout(ms);
   await scene.play({
     page, wait, root,
-    mark: name => marks.push({ name, t: Math.round(Date.now() - start * 1000) }),
+    mark: name => marks.push({ name, t: start === null ? 0 : Math.round(Date.now() - start * 1000) }),
     type: async (text, { enter = true } = {}) => {
       await page.keyboard.type(text, { delay: 65 });
       if (enter) { await wait(250); await page.keyboard.press('Enter'); }
