@@ -1,6 +1,6 @@
 # Devlog plan: Sentiora films its own construction
 
-Status: **episodes 1 and 2 made** (`marketing/devlog/`), with a space for the owner's camera.
+Status: **episodes 1 to 3 made** (`marketing/devlog/`), with a space for the owner's camera.
 
 ## The idea
 
@@ -92,9 +92,8 @@ It films the app directly, so it doesn't wait for step 2.
 | --- | --- | --- |
 | 1 | Connect #191 (colors and clickable paths), which was merged but never plugged in | "The terminal discovers color" |
 | 2 | Connect command blocks (#7) | "Which command failed?" |
-| 3 | First mascot in the app (#7) | "It has a face now. This was a mistake." |
-| 4 | Mascot reacts to real command results (#7) | "It judges your exit codes" |
-| 5 | Linux verification run (#176) | "Does it work on another machine? A horror story" |
+| 3 | First mascot in the app, reacting to real exit codes (#7) | "It gets a face" |
+| 4 | Linux verification run (#176) | "Does it work on Linux? A horror story" |
 
 The order may change once the project board is readable.
 
