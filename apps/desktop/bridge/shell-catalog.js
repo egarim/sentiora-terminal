@@ -8,6 +8,7 @@
 // frontend shell bridge").
 import { existsSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const windows = process.platform === 'win32';
 const PATHEXT = (process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean);
@@ -135,6 +136,26 @@ function posixShells() {
 
 export function detectShells() {
   return (windows ? windowsShells() : posixShells()).filter(shell => shell.available);
+}
+
+const INTEGRATION_DIR = fileURLToPath(new URL('../../../shell-integration/', import.meta.url));
+const INTEGRATIONS = {
+  bash: { script: 'bash', profile: '~/.bashrc' },
+  zsh: { script: 'zsh', profile: '~/.zshrc' },
+  powershell: { script: 'pwsh', profile: '$PROFILE' },
+};
+
+/**
+ * The line a user adds to their shell profile to get command blocks, or null for a shell without a
+ * snippet. Shown, never applied: a profile is the user's file.
+ */
+export function shellIntegrationSetup(shell) {
+  const known = Object.hasOwn(INTEGRATIONS, shell?.family ?? '') ? INTEGRATIONS[shell.family] : null;
+  // Git Bash needs the path in its own notation, which is not known from here.
+  if (!known || (windows && shell.family !== 'powershell')) return null;
+  const path = join(INTEGRATION_DIR, known.script);
+  const quoted = shell.family === 'powershell' ? path.replaceAll("'", "''") : path.replaceAll("'", "'\\''");
+  return { profile: known.profile, line: `. '${quoted}'` };
 }
 
 // The first available shell, preferring an interactive one over a bare /bin/sh.

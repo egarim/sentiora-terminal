@@ -552,6 +552,9 @@ export class IpcServer {
     if (action === '' && method === 'DELETE') {
       return sendJson(response, 200, { closed: await this.#bridge.close(sessionId) });
     }
+    if (action === 'blocks' && method === 'GET') {
+      return sendJson(response, 200, await this.#bridge.blocks(sessionId));
+    }
     // Preemptive takeover (#4): the bridge is the supervisor, so the UI asks it to displace the
     // current owner. The capability never reaches the webview.
     if (action === 'takeover' && method === 'POST') {

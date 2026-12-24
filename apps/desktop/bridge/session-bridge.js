@@ -29,6 +29,7 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { SentioraError } from './errors.js';
+import { shellIntegrationSetup } from './shell-catalog.js';
 import {
   WAIT_POLL_MS, STALE_RETRY_LIMIT, MAX_INPUT_CHARS, clampDimensions, RUNTIME_KEYS,
 } from './protocol.js';
@@ -79,6 +80,9 @@ class Record {
     // Styled runs per viewport row (T-SEN-11), or null when the runtime sent none. Carried
     // beside `lines`, never instead of it: lines stay the plain text every consumer reads.
     this.styledRows = null;
+    // Changes when a command starts or ends (T-SEN-13). Only the number travels in frames: a frame
+    // can be coalesced away, and the UI asks for the blocks when it is showing them.
+    this.blocksVersion = 0;
     this.scrollback = [];
     this.subscribers = new Set();
     this.seq = 0;
@@ -186,7 +190,7 @@ export class SessionBridge extends EventEmitter {
     // The bridge is the supervisor (#4): it asks for the takeover capability so a human can take the
     // keyboard from an agent without the agent's cooperation. The capability never leaves this
     // class -- the UI calls takeover() and the bridge does the displacing.
-    const params = { command, args, cwd, cols: size.cols, rows: size.rows, conptyDll, takeover: true, styled: true };
+    const params = { command, args, cwd, cols: size.cols, rows: size.rows, conptyDll, takeover: true, styled: true, blocks: true };
     // Forwarded only when supplied. RuntimeClient.createSession substitutes its own
     // `env` when the param is undefined, so passing an explicit undefined here would
     // be harmless -- but omitting the key keeps "the caller did not ask" and "the
@@ -247,7 +251,7 @@ export class SessionBridge extends EventEmitter {
       let observation;
       try {
         observation = await client.call('terminal.wait', {
-          sessionId: record.runtimeSessionId, afterRevision: after, timeoutMs: WAIT_POLL_MS, styled: true,
+          sessionId: record.runtimeSessionId, afterRevision: after, timeoutMs: WAIT_POLL_MS, styled: true, blocks: true,
         }, { timeoutMs: WAIT_POLL_MS + 5000 });
       } catch (error) {
         if (record.stopped) return;
@@ -358,6 +362,7 @@ export class SessionBridge extends EventEmitter {
     }
     record.lines = next;
     record.styledRows = validStyledRows(observation.styledRows);
+    record.blocksVersion = Number.isSafeInteger(observation.blocksVersion) ? observation.blocksVersion : record.blocksVersion;
     record.cols = observation.cols;
     record.rows = observation.rows;
     // Carried in every frame: without it the UI cannot show where the child's
@@ -390,6 +395,7 @@ export class SessionBridge extends EventEmitter {
       scrolledOff,
       lines: record.lines,
       ...(record.styledRows ? { styledRows: record.styledRows } : {}),
+      blocksVersion: record.blocksVersion,
       scrollbackLength: record.scrollback.length,
     };
     for (const subscriber of record.subscribers) this.#deliver(subscriber, frame);
@@ -454,6 +460,7 @@ export class SessionBridge extends EventEmitter {
       coalesced: 0,
       lines: record.lines,
       ...(record.styledRows ? { styledRows: record.styledRows } : {}),
+      blocksVersion: record.blocksVersion,
       // Bounded: handed over as a copy so the consumer cannot mutate the ring.
       scrollback: record.scrollback.slice(-this.#scrollbackLimit),
       scrollbackLength: record.scrollback.length,
@@ -495,6 +502,15 @@ export class SessionBridge extends EventEmitter {
     };
   }
 
+  // --------------------------------------------------------------- command blocks
+
+  /** The session's commands, and how to turn them on when its shell sends no marks. */
+  async blocks(sessionId) {
+    const record = this.#get(sessionId);
+    const { version, dropped, blocks } = await record.host.client.call('terminal.blocks', { sessionId: record.runtimeSessionId });
+    return { version, dropped, blocks, setup: shellIntegrationSetup(record.shell) };
+  }
+
   // ---------------------------------------------------------------------- input
 
   #send(record, method, params) {
@@ -519,7 +535,7 @@ export class SessionBridge extends EventEmitter {
         if (error.kind === 'stale-observation') {
           // Any output landing between the observe and the write invalidates it.
           // This is normal under load, not a fault.
-          const fresh = await record.host.client.call('terminal.observe', { sessionId: record.runtimeSessionId, styled: true });
+          const fresh = await record.host.client.call('terminal.observe', { sessionId: record.runtimeSessionId, styled: true, blocks: true });
           this.#ingest(record, fresh);
           revision = fresh.revision;
           continue;
@@ -592,7 +608,7 @@ export class SessionBridge extends EventEmitter {
     // 'Invalid dimensions'; the caller is told what actually got applied.
     const clamped = applied.cols !== requested.cols || applied.rows !== requested.rows;
     const observation = await record.host.client.call('terminal.resize', {
-      sessionId: record.runtimeSessionId, owner: record.owner, cols: applied.cols, rows: applied.rows, styled: true,
+      sessionId: record.runtimeSessionId, owner: record.owner, cols: applied.cols, rows: applied.rows, styled: true, blocks: true,
     });
     this.#ingest(record, observation);
     // terminal.resize returns before the child knows: convergence measured at
@@ -602,7 +618,7 @@ export class SessionBridge extends EventEmitter {
 
   async observe(sessionId) {
     const record = this.#get(sessionId);
-    const observation = await record.host.client.call('terminal.observe', { sessionId: record.runtimeSessionId, styled: true });
+    const observation = await record.host.client.call('terminal.observe', { sessionId: record.runtimeSessionId, styled: true, blocks: true });
     this.#ingest(record, observation);
     return publicView(record, observation);
   }
@@ -613,7 +629,7 @@ export class SessionBridge extends EventEmitter {
     const record = this.#get(sessionId);
     const deadline = Date.now() + timeoutMs;
     for (;;) {
-      const observation = await record.host.client.call('terminal.observe', { sessionId: record.runtimeSessionId, styled: true });
+      const observation = await record.host.client.call('terminal.observe', { sessionId: record.runtimeSessionId, styled: true, blocks: true });
       this.#ingest(record, observation);
       const view = publicView(record, observation);
       if (predicate(view)) return view;

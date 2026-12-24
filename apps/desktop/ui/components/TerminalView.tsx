@@ -3,7 +3,7 @@ import { useTerminalSession, type PaneStatus } from '../lib/useTerminalSession';
 import { HistoryPanel } from './HistoryPanel';
 import { CommandBlocks } from './CommandBlocks';
 import { LinkMenu } from './LinkMenu';
-import type { CommandBlockSession, Settings } from '../lib/types';
+import type { Settings } from '../lib/types';
 import type { ThemeId } from '../theme';
 
 interface Props {
@@ -15,27 +15,22 @@ interface Props {
   themeId: ThemeId;
   active: boolean;
   showHistory: boolean;
+  showCommands: boolean;
   onStatus: (leafId: string, status: PaneStatus) => void;
   onFocusPane: (leafId: string) => void;
   onToggleHistory: (leafId: string) => void;
+  onToggleCommands: (leafId: string) => void;
   onClosePane: (leafId: string) => void;
   /** Displace whoever holds input for this session (#4). */
   onTakeOver: (sessionId: string) => void;
-  /**
-   * OSC 133 command blocks for this pane (T-SEN-13). Absent or empty means the shell emits no
-   * marks, and the pane shows the classic line output.
-   */
-  session?: CommandBlockSession;
 }
-
-const NO_BLOCKS: CommandBlockSession = { blocks: [] };
 
 /** One terminal pane: the xterm.js viewport, its recovered history and its state banners. */
 export function TerminalView(props: Props) {
   const {
     leafId, sessionId, label, promptPattern, settings, themeId,
     active, showHistory, onStatus, onFocusPane, onToggleHistory, onClosePane, onTakeOver,
-    session = NO_BLOCKS,
+    showCommands, onToggleCommands,
   } = props;
 
   const report = useCallback(
@@ -101,6 +96,16 @@ export function TerminalView(props: Props) {
         <button
           type="button"
           className="button button--icon"
+          aria-pressed={showCommands}
+          aria-label={showCommands ? 'Hide commands' : 'Show commands'}
+          title="Commands and their exit codes (Alt+B)"
+          onClick={() => onToggleCommands(leafId)}
+        >
+          ☰
+        </button>
+        <button
+          type="button"
+          className="button button--icon"
           aria-label="Take over this terminal"
           title="Take over: displace whoever holds input for this session"
           onClick={() => onTakeOver(sessionId)}
@@ -155,11 +160,14 @@ export function TerminalView(props: Props) {
         />
       ) : null}
 
-      {session.blocks.length > 0 ? <CommandBlocks blocks={session.blocks} label={label} /> : null}
-
-      {/* The classic line output. It stays mounted under the blocks view so the terminal keeps
-          its size and its input; it is only hidden while blocks are shown. */}
-      <div className="pane__terminal" ref={containerRef} hidden={session.blocks.length > 0} />
+      {/* The terminal keeps its place in the tree whether or not the list is open: moving it would
+          rebuild xterm and drop the screen. */}
+      <div className="pane__body">
+        <div className="pane__terminal" ref={containerRef} />
+        {showCommands ? (
+          <CommandBlocks sessionId={sessionId} version={status.blocksVersion} label={label} onClose={() => onToggleCommands(leafId)} />
+        ) : null}
+      </div>
 
       {link ? <LinkMenu key={link.path} path={link.path} x={link.x} y={link.y} onClose={closeLink} /> : null}
     </section>
