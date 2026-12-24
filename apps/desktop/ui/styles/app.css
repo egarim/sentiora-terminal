@@ -598,3 +598,18 @@ kbd {
   margin: 4px 8px;
   opacity: 0.85;
 }
+/* ------------------------------------------------------------- path link menu */
+
+.link-menu {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.25rem;
+  max-width: min(28rem, 90vw);
+  padding: 0.5rem;
+  background: var(--st-background);
+  border: 1px solid var(--st-border-strong);
+  border-radius: var(--st-radius);
+}
+.link-menu__path { color: var(--st-muted); font-size: 11px; word-break: break-all; }
+.link-menu__note { color: var(--st-muted); }

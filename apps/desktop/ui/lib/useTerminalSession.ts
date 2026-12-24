@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { api, subscribeSession } from './api';
-import { buildRepaint, normalizeLines } from './paint';
+import { createPathLinkProvider } from './links';
+import { buildRepaint, normalizeLines, renderRows } from './paint';
 import { isAppShortcut } from './shortcuts';
 import { xtermTheme, type ThemeId } from '../theme';
 import type { ExitInfo, Frame, LifecycleState } from './types';
@@ -35,6 +36,8 @@ export interface TerminalSessionOptions {
   /** xterm's accessible tree; off unless the user asks, because it costs a DOM row per line. */
   screenReaderMode: boolean;
   onStatus?: (status: PaneStatus) => void;
+  /** A path in the output was clicked (T-SEN-12). `x`/`y` are viewport pixels. */
+  onPathLink?: (link: { path: string; x: number; y: number }) => void;
 }
 
 const RESIZE_DEBOUNCE_MS = 80;
@@ -68,7 +71,7 @@ function initialStatus(sessionId: string): PaneStatus {
  * best-effort reconstruction of what scrolled past.
  */
 export function useTerminalSession(options: TerminalSessionOptions) {
-  const { sessionId, promptPattern, themeId, fontSize, fontFamily, lineHeight, cursorBlink, scrollbackLines, screenReaderMode, onStatus } = options;
+  const { sessionId, promptPattern, themeId, fontSize, fontFamily, lineHeight, cursorBlink, scrollbackLines, screenReaderMode, onStatus, onPathLink } = options;
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
@@ -78,6 +81,9 @@ export function useTerminalSession(options: TerminalSessionOptions) {
   const coalescedRef = useRef(0);
   const onStatusRef = useRef(onStatus);
   onStatusRef.current = onStatus;
+  const onPathLinkRef = useRef(onPathLink);
+  onPathLinkRef.current = onPathLink;
+  const cwdRef = useRef<string | null>(null);
   // Refs, not dependencies: the stream effect must not be torn down (and the
   // session's output interrupted) just because a setting changed.
   const scrollbackRef = useRef(scrollbackLines);
@@ -128,8 +134,10 @@ export function useTerminalSession(options: TerminalSessionOptions) {
     const rows = frame.rows || sizeRef.current.rows || frame.lines.length;
     const cols = frame.cols || sizeRef.current.cols;
     const lines = normalizeLines(frame.lines, rows);
+    const styledRows = frame.styledRows ?? null;
     const repaint = buildRepaint({
       lines,
+      styledRows,
       rows,
       cols,
       cursor: frame.cursor ?? null,
@@ -138,7 +146,7 @@ export function useTerminalSession(options: TerminalSessionOptions) {
     });
     if (frame.resync) term.clear();
     term.write(repaint);
-    paintedRef.current = lines;
+    paintedRef.current = renderRows({ lines, styledRows, rows, cols });
 
     if (frame.scrolledOff && frame.scrolledOff.length > 0) {
       const limit = scrollbackRef.current;
@@ -190,6 +198,11 @@ export function useTerminalSession(options: TerminalSessionOptions) {
     // makes xterm ignore them while the event still bubbles to the window-level
     // handler that acts on them.
     term.attachCustomKeyEventHandler(event => !isAppShortcut(event));
+    const links = term.registerLinkProvider(createPathLinkProvider(term, {
+      getCwd: () => cwdRef.current,
+      stat: api.statPath,
+      activate: ({ path, event }) => onPathLinkRef.current?.({ path, x: event.clientX, y: event.clientY }),
+    }));
     termRef.current = term;
     fitRef.current = fit;
 
@@ -251,6 +264,7 @@ export function useTerminalSession(options: TerminalSessionOptions) {
       frame => {
         if (frame.kind === 'snapshot' && frame.resync) {
           coalescedRef.current = 0;
+          cwdRef.current = frame.describe?.cwd ?? null;
           setHistory(frame.scrollback ?? []);
           paintedRef.current = null;
         }
@@ -267,6 +281,7 @@ export function useTerminalSession(options: TerminalSessionOptions) {
       observer.disconnect();
       unsubscribe();
       dataListener.dispose();
+      links.dispose();
       term.dispose();
       termRef.current = null;
       fitRef.current = null;

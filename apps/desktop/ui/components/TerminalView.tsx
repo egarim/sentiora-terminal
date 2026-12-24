@@ -1,7 +1,8 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useTerminalSession, type PaneStatus } from '../lib/useTerminalSession';
 import { HistoryPanel } from './HistoryPanel';
 import { CommandBlocks } from './CommandBlocks';
+import { LinkMenu } from './LinkMenu';
 import type { CommandBlockSession, Settings } from '../lib/types';
 import type { ThemeId } from '../theme';
 
@@ -42,6 +43,13 @@ export function TerminalView(props: Props) {
     [leafId, onStatus],
   );
 
+  const [link, setLink] = useState<{ path: string; x: number; y: number } | null>(null);
+  const closeLink = useCallback(() => {
+    setLink(null);
+    // The menu took the keyboard; give it back to the terminal it came from.
+    containerRef.current?.querySelector('textarea')?.focus();
+  }, []);
+
   const { containerRef, status, history, focus } = useTerminalSession({
     sessionId,
     promptPattern,
@@ -53,6 +61,7 @@ export function TerminalView(props: Props) {
     scrollbackLines: settings.appearance.scrollbackLines,
     screenReaderMode: settings.accessibility.screenReaderMode,
     onStatus: report,
+    onPathLink: setLink,
   });
 
   // A pane that becomes active takes the keyboard. Without this a split produced a focused *pane*
@@ -151,6 +160,8 @@ export function TerminalView(props: Props) {
       {/* The classic line output. It stays mounted under the blocks view so the terminal keeps
           its size and its input; it is only hidden while blocks are shown. */}
       <div className="pane__terminal" ref={containerRef} hidden={session.blocks.length > 0} />
+
+      {link ? <LinkMenu key={link.path} path={link.path} x={link.x} y={link.y} onClose={closeLink} /> : null}
     </section>
   );
 }
