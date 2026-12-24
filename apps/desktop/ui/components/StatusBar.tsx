@@ -1,5 +1,5 @@
 import type { PaneStatus } from '../lib/useTerminalSession';
-import type { Info, ResolvedAnimation, SessionDescriptor } from '../lib/types';
+import type { Info, LastCommand, ResolvedAnimation, SessionDescriptor } from '../lib/types';
 
 interface Props {
   pane: PaneStatus | null;
@@ -27,6 +27,7 @@ export function StatusBar({ pane, descriptor, info, animation }: Props) {
         {pane?.backendLost ? <span className="chip chip--fatal">backend lost</span> : null}
         {pane && pane.writeErrors > 0 ? <span className="chip chip--warn">{pane.writeErrors} input write(s) lost</span> : null}
         {pane && pane.exit ? <span className="chip chip--muted">exit {pane.exit.exitCode}</span> : null}
+        {pane && !pane.exit && pane.lastCommand ? <span className="chip">{lastCommandText(pane.lastCommand)}</span> : null}
         {/* A takeover that is invisible is a support ticket: the human needs to know the
             keyboard is theirs now (#4). */}
         {descriptor?.takenOver ? <span className="chip chip--warn">you hold input</span> : null}
@@ -58,4 +59,10 @@ export function StatusBar({ pane, descriptor, info, animation }: Props) {
       </span>
     </footer>
   );
+}
+
+/** The mascot shows the same thing; this is the version in words. */
+function lastCommandText({ complete, exitCode }: LastCommand): string {
+  if (!complete) return 'command running';
+  return exitCode === null ? 'last command: exit unknown' : `last command: exit ${exitCode}`;
 }

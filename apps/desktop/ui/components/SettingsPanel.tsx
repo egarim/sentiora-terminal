@@ -124,7 +124,12 @@ export function SettingsPanel({ settings, warnings, path, shells, animation, onC
           <span className="field__label">Preset</span>
           <select
             value={settings.animation.preset}
-            onChange={event => patchAnimation({ preset: event.target.value as Settings['animation']['preset'] })}
+            onChange={event => {
+              const preset = event.target.value as Settings['animation']['preset'];
+              // Asking for a mascot by name has to show one; the box below still hides it afterwards.
+              // The main switch stays as it is: a preset must never turn animation back on.
+              patchAnimation(preset === 'professional' ? { preset } : { preset, layers: { ...settings.animation.layers, mascot: true } });
+            }}
           >
             <option value="professional">Professional — minimal</option>
             <option value="living">Living — reactive mascot</option>
@@ -180,7 +185,8 @@ export function SettingsPanel({ settings, warnings, path, shells, animation, onC
             Resolved now: <strong>{animation.enabled ? animation.effectivePreset : 'off'}</strong>
             {' '}({animation.reason})
             {animation.enabled ? `, intensity ${Math.round(animation.intensity * 100)}%` : ''}.
-            PR1 stores and resolves these values; PR2 renders them.
+            The mascot reacts to commands only when your shell reports them (Alt+B shows how to turn
+            that on). Particles are not drawn yet.
           </p>
         ) : null}
       </fieldset>

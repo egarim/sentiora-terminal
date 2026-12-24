@@ -207,11 +207,11 @@ export class Session {
   }
   // `styled` adds the styled rows, read in the same synchronous block as the screen: an await
   // between the two could pair one revision's text with another's colours.
-  // `blocks` adds only their version: the blocks themselves come from commandBlocks().
+  // `blocks` adds their version and the last command's result: the blocks come from commandBlocks().
   async observe({styled=false,blocks=false}={}){
     await this.pending;
     const observation=this.observationSync();
-    return {...observation,...(styled?{styledRows:this.styledFrame().styledRows}:{}),...(blocks?{blocksVersion:this.blocks.version}:{})};
+    return {...observation,...(styled?{styledRows:this.styledFrame().styledRows}:{}),...(blocks?{blocksVersion:this.blocks.version,lastCommand:this.blocks.last}:{})};
   }
   async commandBlocks(){
     await this.pending;

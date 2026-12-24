@@ -37,6 +37,12 @@ export class CommandBlocks {
 
   list() { return this.#blocks.map(block => ({ ...block, output: [...block.output] })); }
 
+  /** The latest command without its text or output: small enough for every observation. */
+  get last() {
+    const block = this.#blocks.at(-1);
+    return block ? { id: block.id, exitCode: block.exitCode, complete: block.complete } : null;
+  }
+
   dispose() { this.#subscription?.dispose(); this.#subscription = null; }
 
   #mark(data) {
