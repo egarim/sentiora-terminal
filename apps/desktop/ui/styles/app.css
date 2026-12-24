@@ -568,6 +568,8 @@ kbd {
 /* The session viewer (#35): a fixed-width tree beside the workspace. It scrolls on its own so a
    deep tree never shrinks the terminal. */
 .viewer {
+  display: flex;
+  flex-direction: column;
   width: 260px;
   flex: 0 0 260px;
   min-height: 0;
@@ -636,3 +638,32 @@ kbd {
 .block__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.5rem; }
 .block__command { font-weight: 600; white-space: pre-wrap; word-break: break-word; }
 .block__output { margin: 0.25rem 0 0; max-height: 14rem; overflow: auto; white-space: pre-wrap; word-break: break-word; color: var(--st-muted); font-size: 12px; }
+
+/* ------------------------------------------------------------------- mascot */
+
+.mascot { margin-top: auto; padding: 0.75rem; display: flex; justify-content: center; pointer-events: none; color: var(--st-accent); }
+.mascot svg { width: 6.5rem; overflow: visible; }
+.mascot[data-mood="shocked"] { color: var(--st-danger); }
+.mascot[data-mood="happy"] { color: var(--st-success); }
+.mascot[data-mood="asleep"], .mascot[data-mood="lost"] { color: var(--st-muted); }
+
+.mascot__shell { fill: currentColor; }
+.mascot__face { fill: var(--st-background); }
+.mascot__eyes ellipse { fill: var(--st-foreground); }
+.mascot__limb { stroke: currentColor; stroke-width: 11; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+.mascot__line { stroke: var(--st-foreground); stroke-width: 6; stroke-linecap: round; fill: none; }
+.mascot__shadow { fill: #000; opacity: 0.35; }
+.mascot__z { fill: var(--st-muted); font: 700 34px var(--st-chrome-font); animation: mascot-breathe 2.4s ease-in-out infinite; }
+
+/* The preset's intensity scales how far it moves, not how fast. */
+.mascot__body { animation: mascot-breathe 3.6s ease-in-out infinite; }
+.mascot[data-mood="happy"] .mascot__body { animation: mascot-hop 0.45s ease-out infinite; }
+.mascot[data-mood="shocked"] .mascot__body { animation: mascot-shake 0.12s linear 5; }
+.mascot[data-mood="working"] .mascot__body { animation: mascot-breathe 0.7s ease-in-out infinite; }
+.mascot[data-mood="working"] .mascot__eyes { animation: mascot-read 1.4s steps(4) infinite; }
+.mascot[data-mood="lost"] .mascot__body { animation: none; }
+
+@keyframes mascot-breathe { 50% { transform: translateY(calc(-8px * var(--mascot-intensity, 0))); } }
+@keyframes mascot-hop { 50% { transform: translateY(calc(-34px * var(--mascot-intensity, 0))); } }
+@keyframes mascot-shake { 25% { transform: translateX(calc(-9px * var(--mascot-intensity, 0))); } 75% { transform: translateX(calc(9px * var(--mascot-intensity, 0))); } }
+@keyframes mascot-read { from { transform: translateX(-9px); } to { transform: translateX(9px); } }

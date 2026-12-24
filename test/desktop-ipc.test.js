@@ -521,7 +521,7 @@ test('/api/info declares the snapshot output mode and the real limits', opts, as
     assert.equal(info.json.limits.sessionLimitPerHost, 16);
     assert.equal(info.json.limits.recycleAfterSessions, 350);
     assert.equal(info.json.milestone, 'PR1');
-    assert.deepEqual(info.json.animationEvents, [], 'PR1 wires no animation events; PR2 fills this in');
+    assert.deepEqual(info.json.animationEvents, [], 'the UI derives its animation events from frames; none are sent');
     assert.deepEqual(info.json.hosts, [], 'runtime hosts are started lazily, on first session');
     assert.equal(info.json.runtime, null, 'no handshake has happened yet');
 

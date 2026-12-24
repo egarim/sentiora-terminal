@@ -6,7 +6,7 @@ import { createPathLinkProvider } from './links';
 import { buildRepaint, normalizeLines, renderRows } from './paint';
 import { isAppShortcut } from './shortcuts';
 import { xtermTheme, type ThemeId } from '../theme';
-import type { ExitInfo, Frame, LifecycleState } from './types';
+import type { ExitInfo, Frame, LastCommand, LifecycleState } from './types';
 
 export interface PaneStatus {
   sessionId: string;
@@ -21,6 +21,7 @@ export interface PaneStatus {
   coalesced: number;
   scrollbackLines: number;
   blocksVersion: number;
+  lastCommand: LastCommand | null;
   lastError: string | null;
   lastClampedResize: string | null;
 }
@@ -57,6 +58,7 @@ function initialStatus(sessionId: string): PaneStatus {
     coalesced: 0,
     scrollbackLines: 0,
     blocksVersion: 0,
+    lastCommand: null,
     lastError: null,
     lastClampedResize: null,
   };
@@ -169,6 +171,7 @@ export function useTerminalSession(options: TerminalSessionOptions) {
       exit: frame.exit,
       scrollbackLines: frame.scrollbackLength,
       blocksVersion: frame.blocksVersion,
+      lastCommand: frame.lastCommand ?? null,
       coalesced: coalescedRef.current,
     });
   }, [publish]);

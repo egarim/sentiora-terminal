@@ -101,11 +101,15 @@ export interface Frame {
   styledRows?: StyledRun[][];
   /** Changes whenever a command starts or ends; the blocks are fetched separately. */
   blocksVersion: number;
+  lastCommand: LastCommand | null;
   scrollbackLength: number;
   /** Present on the initial snapshot only. */
   scrollback?: string[];
   describe?: SessionDescriptor;
 }
+
+/** The latest command's result, without its text. `id` grows by one per command. */
+export interface LastCommand { id: number; exitCode: number | null; complete: boolean }
 
 /** One command, from the OSC 133 marks its shell sent (T-SEN-13, src/command-blocks.js). */
 export interface CommandBlock {
