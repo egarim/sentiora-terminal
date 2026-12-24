@@ -4,7 +4,7 @@
 
 This document covers what PR1 of [issue #7](https://github.com/egarim/sentiora-terminal/issues/7)
 actually builds, how it is wired to the existing JSON-RPC runtime, what was measured rather than
-assumed, and what is deliberately **not** here yet. PR2 (motion, Rive mascot, animation packs),
+assumed, and what is deliberately **not** here yet. PR2 (motion, animation packs; the mascot has landed, section 7),
 PR3 (ownership leases, agent dashboard, command blocks) and PR4 (recording/replay/remote) are out
 of scope for this document except where PR1 lays plumbing they will use.
 
@@ -260,11 +260,18 @@ runtime side so both emulators are the same major version.
   focus. Split dividers are focusable `role="separator"` elements adjustable with arrow keys, Home
   and Shift for fine steps. Tabs are a real `tablist`. One `:focus-visible` treatment everywhere at
   the 3:1 token weight.
-- **Animation plumbing only.** `data-animation`, `data-preset` and `data-reduced-motion` attributes
-  on the root, a resolved-flags endpoint, and CSS that kills all transitions when animation is off or
-  reduced motion is requested. Nothing animates in PR1 beyond short transitions the off switch
-  suppresses. There is exactly one `// PR2:` marker where the typed-event → mascot-state mapping
-  will hook in.
+- **Mascot.** With animation on and the Living or Immersive preset, a small creature sits at the bottom
+  of the sidebar, never over the terminal. Its moods come from typed events (`ui/lib/mascot.ts`) derived
+  from what the runtime reports: `command.started`, `command.finished` with the exit code,
+  `session.closed` and `connection.changed`. Nothing is guessed from output, so without shell marks
+  (section 7) it cannot react to commands. Exit 130 (Ctrl+C) is not treated as a failure.
+  - Only the exit code and a counter travel with a frame, never the command's text.
+  - It is hidden from screen readers and takes no clicks. The status bar says the same in words.
+  - It is off by default, and when the system asks for reduced motion it is not shown.
+  - It is SVG and CSS with no new dependency. #7 proposed Rive; the state machine does not depend on
+    how the creature is drawn, so that stays possible.
+  - Not here yet: agent and approval moods (nothing authenticated reports them), human takeover,
+    particles, and creature packs.
 - **Not implemented in the UI:** mouse reporting to the child. Snapshot delivery plus
   revision-armed writes make high-frequency mouse events expensive and lossy, and it needs the raw
   stream proposed in section 9. Selection and copy inside xterm.js work normally.
@@ -443,9 +450,9 @@ line or Ctrl+C at the prompt, makes no block. A full-screen program leaves a blo
 - **Trust:** any program can print these marks, so a block's exit code is a claim. Use `terminal.run`
   when the exit code is evidence.
 
-Tested from a real bash to the page (`E2E-21`, `E2E-22`, `test/command-blocks.test.js`). The zsh and
-PowerShell snippets have not been run through the app, and PowerShell without PSReadLine sends no `C`,
-so it lists nothing.
+Tested from a real bash to the page (`E2E-21`, `E2E-22`, `test/command-blocks.test.js`). The zsh
+snippet is tested from a real zsh to the bridge. The PowerShell snippet has not been run through the app,
+and PowerShell without PSReadLine sends no `C`, so it lists nothing.
 
 `parseOsc133` in `src/shell-integration.js` parses the same marks out of raw text. The app does not use
 it; `test/shell-integration.test.js` uses it to check the snippets.
@@ -589,7 +596,7 @@ and does not pretend to: `test/desktop-native.test.js` drives the real runtime.
 | U06 | Shell integration success/failure and fallback | **NOT IMPLEMENTED — PR3 scope.** |
 | U07 | Keyboard-only navigation and accessibility | **PARTIAL.** Shortcut definitions, the ARIA structure and the focusable separators are implemented and typecheck. **No automated assertion** — there is no browser test harness in this repo, and adding Playwright was out of PR1 scope. Manual verification only. |
 | U08 | Reduced motion / disabled animations | **PASS at the settings level** — the off switch beats every preset, and the OS preference beats an enabled preset, both asserted. No animation exists yet to disable visually. |
-| U09 | Animation state transitions from typed events | **NOT IMPLEMENTED — PR2 scope.** |
+| U09 | Animation state transitions from typed events | `test/desktop-mascot.test.js`, and `E2E-23`/`E2E-24` with a real bash. Agent and approval states are not implemented. |
 | U10 | Pack rejection (malformed/oversized/traversal) | **NOT IMPLEMENTED — PR2 scope.** The analogous settings and static-serving hardening *is* tested. |
 | U11 | Burst output, no lost bytes | **PASS within its stated meaning** — a viewport-sized burst loses nothing; a 400-line flood stays ordered, bounded, de-duplicated and byte-faithful to the runtime's own screen. Recovered *history* from that flood is only 7 lines, because ConPTY batches output (section 2). A byte-level "no lost bytes" guarantee is now reachable via `terminal.stream` (issue #27), which retains the child's actual bytes rather than screen samples; the push transport in proposal 9.1 would additionally remove the polling interval. This bridge uses neither yet. |
 | U12 | Renderer crash / reconnect | **PARTIAL.** Backend death is tested end to end (`backend-lost`, no blind retry). A *webview* crash is **NOT TESTED** — needs Tauri, section 8. |

@@ -14,6 +14,7 @@ import { TabBar } from './components/TabBar';
 import { SplitPane } from './components/SplitPane';
 import { TerminalView } from './components/TerminalView';
 import { StatusBar } from './components/StatusBar';
+import { Mascot } from './components/Mascot';
 import { SettingsPanel } from './components/SettingsPanel';
 import { Onboarding } from './components/Onboarding';
 import { ShortcutsDialog } from './components/ShortcutsDialog';
@@ -418,7 +419,7 @@ export function App() {
       const previous = current[leafId];
       if (previous && previous.revision === status.revision && previous.state === status.state
         && previous.writeErrors === status.writeErrors && previous.backendLost === status.backendLost
-        && previous.connected === status.connected && previous.cols === status.cols
+        && previous.connected === status.connected && previous.blocksVersion === status.blocksVersion && previous.cols === status.cols
         && previous.rows === status.rows && previous.lastError === status.lastError
         && previous.coalesced === status.coalesced && previous.scrollbackLines === status.scrollbackLines) {
         return current;
@@ -519,9 +520,6 @@ export function App() {
       className="app"
       data-animation={animationState === 'off' ? 'off' : 'on'}
       data-preset={animationState}
-      // PR2: this is where the typed animation events (session.created,
-      // command.finished, agent.stateChanged, ...) will drive the mascot state
-      // machine. PR1 resolves and exposes the settings only; nothing animates.
       data-reduced-motion={reducedMotion ? 'true' : 'false'}
     >
       <TabBar
@@ -555,6 +553,10 @@ export function App() {
             labels={viewer.labels}
             onSelect={viewer.select}
           />
+          {/* Beside the terminal, never over it. Keyed by pane, so changing panes is not an event. */}
+          {animation?.mascot ? (
+            <Mascot key={focusedLeafId ?? 'none'} pane={focusedLeafId ? statuses[focusedLeafId] ?? null : null} intensity={animation.intensity} />
+          ) : null}
         </aside>
         <main
           className="workspace"
