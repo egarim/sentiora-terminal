@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { AbsoluteFill, Series, useCurrentFrame } from 'remotion';
-import { C, ease, Footage, Mascot, Output, Slide, Stage, useTall } from './kit';
+import { C, Card, ease, Footage, Output, Slide } from './kit';
 
 // The code is copied from the repository: `main` at f1e23e5 before the fix, 8a568aa after it. Long
 // lines are wrapped and unrelated ones left out. Output is copied from the runs in episodes/001/day.md.
@@ -13,18 +13,10 @@ export const Episode001 = () => (
 );
 
 function Title() {
-  const tall = useTall();
-  return (
-    <Stage style={{ justifyContent: 'center', padding: tall ? 70 : 140 }}>
-      <div style={{ fontSize: 40, color: C.grey, marginBottom: 24 }}>Building Sentiora, day 1</div>
-      <div style={{ fontSize: tall ? 112 : 124, fontWeight: 750, lineHeight: 1.04, letterSpacing: -4 }}>The terminal<br />discovers color</div>
-      <div style={{ fontSize: 44, color: C.grey, marginTop: 36, lineHeight: 1.35 }}>Merged, tested, and still grey.</div>
-      <div style={{ position: 'absolute', right: tall ? 90 : 170, bottom: tall ? 220 : 130 }}><Mascot mood="flat" size={tall ? 230 : 250} /></div>
-    </Stage>
-  );
+  return <Card small="Building Sentiora, day 1" title={<>The terminal<br />discovers color</>} mood="flat"><span style={{ color: C.grey }}>Merged, tested, and still grey.</span></Card>;
 }
 
-const shot = (tall: boolean) => ({ zoom: tall ? 1.08 : 1.3 });
+const shot = (tall: boolean) => ({ zoom: tall ? 0.95 : 1.4, focusY: 200 });
 
 function Bug() {
   return <Slide page="1 / 6" title="The program asks for color" file="demo program output" resultTitle="Sentiora, before"
@@ -56,7 +48,7 @@ function Culprit() {
       '    return this.observationSync();',
       '  }',
     ]}
-    result={(_, __, tall) => <Output size={tall ? 34 : 29} delay={60} command={'git grep -n "styledFrame()" -- src apps'} lines={[<><span style={{ color: C.purple }}>src/session.js</span>:<span style={{ color: C.green }}>193</span>:{'  '}<span style={{ color: C.red }}>styledFrame()</span>{'{return styledFrameOf(this.terminal);}'}</>]} />}
+    result={(_, __, tall) => <Output size={tall ? 30 : 25} delay={60} command={'git grep -n "styledFrame()" -- src apps'} lines={[<><span style={{ color: C.purple }}>src/session.js</span>:<span style={{ color: C.green }}>193</span>:{'  '}<span style={{ color: C.red }}>styledFrame()</span>{'{return styledFrameOf(this.terminal);}'}</>]} />}
     noteAt={150} note="One result: the function itself. The app asks observe(), which only returns plain text." />;
 }
 
@@ -78,7 +70,7 @@ function Tests() {
       '      [[styledRow], []],',
       '    );',
     ]}
-    result={(_, __, tall) => <Output size={tall ? 34 : 29} delay={20} command="npm run verify" lines={['397 passed, 0 failed, 37 skipped on linux/x64', <span style={{ color: C.green }}>All checks passed (1 check)</span>]} />}
+    result={(_, __, tall) => <Output size={tall ? 30 : 25} delay={20} command="npm run verify" lines={['397 passed, 0 failed, 37 skipped on linux/x64', <span style={{ color: C.green }}>All checks passed (1 check)</span>]} />}
     mood="smug" noteAt={110} note="The test used a stand-in runtime that brought its own colors. The real one never sent any." />;
 }
 
@@ -128,7 +120,7 @@ function Links() {
       '+       }),',
       '+   }));',
     ]}
-    result={(width, height, tall) => <Footage clip="after.mp4" from={6.4} hold={11.5} rate={0.75} width={width} height={height} zoom={(tall ? 1.13 : 1.3) * ease(frame, 60, 95, 1, 1.12)} focusY={ease(frame, 30, 70, 0, tall ? 215 : 195)} />}
+    result={(width, height, tall) => <Footage clip="after.mp4" from={6.4} hold={11.5} rate={0.75} width={width} height={height} zoom={(tall ? 0.95 : 1.3) * ease(frame, 60, 95, 1, 1.12)} focusY={ease(frame, 30, 70, 200, tall ? 370 : 290)} />}
     mood="smug" color={C.purple} noteAt={120} note="Files can be opened. Anything that could run only offers its folder." />;
 }
 
@@ -147,7 +139,7 @@ function Proof() {
       "    { hasText: 'CRIMSON' });",
       '  await expect(red).toBeVisible({ timeout: 30000 });',
     ]}
-    result={(_, __, tall) => <Output size={tall ? 34 : 29} delay={20} command="npm run test:e2e" lines={[
+    result={(_, __, tall) => <Output size={tall ? 27 : 25} delay={20} command="npm run test:e2e" lines={[
       <>{tick}E2E-18 colour printed by a real process is painted, and cleared when the text stays</>,
       <>{tick}E2E-19 a printed relative path opens a menu with both actions</>,
       <>{tick}E2E-20 a printed script offers its folder and never itself</>,
@@ -157,13 +149,10 @@ function Proof() {
 }
 
 function Next() {
-  const tall = useTall(); const frame = useCurrentFrame();
+  const frame = useCurrentFrame();
   return (
-    <Stage style={{ justifyContent: 'center', padding: tall ? 70 : 140 }}>
-      <div style={{ fontSize: 40, color: C.grey, marginBottom: 24 }}>Next episode</div>
-      <div style={{ fontSize: tall ? 104 : 116, fontWeight: 750, letterSpacing: -3, lineHeight: 1.05 }}>Command blocks</div>
-      <div style={{ fontSize: 48, marginTop: 36, lineHeight: 1.35, opacity: ease(frame, 40, 55) }}>Written, merged, and <span style={{ color: C.red }}>not connected yet.</span></div>
-      <div style={{ position: 'absolute', right: tall ? 90 : 170, bottom: tall ? 220 : 130 }}><Mascot mood="shock" color={C.purple} size={tall ? 230 : 250} /></div>
-    </Stage>
+    <Card small="Next episode" title="Command blocks" mood="shock" color={C.purple}>
+      <div style={{ opacity: ease(frame, 40, 55) }}>Written, merged, and <span style={{ color: C.red }}>not connected yet.</span></div>
+    </Card>
   );
 }
