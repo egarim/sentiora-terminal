@@ -810,3 +810,24 @@ test('fs.stat tells the link menu what is at a path, and needs the token', opts,
     await harness.stop();
   }
 });
+
+test('~ is the home folder, and a runnable file is refused however it is spelled', opts, async () => {
+  const { calls, opener } = mockOpener();
+  const harness = await startServer({ opener });
+  const dir = await temporaryDirectory('sentiora-ipc-home-');
+  const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  try {
+    process.env.HOME = dir;
+    process.env.USERPROFILE = dir;
+    await writeFile(join(dir, 'report.txt'), 'ok\n');
+    await writeFile(join(dir, 'run.sh'), 'echo hi\n');
+    assert.deepEqual(await harness.server.handle('fs.open', '~/report.txt'), { opened: join(dir, 'report.txt') });
+    await assert.rejects(harness.server.handle('fs.open', '~/run.sh'), error => error.code === 'EACCES');
+    await assert.rejects(harness.server.handle('fs.open', '~other/x'), error => error.code === 'EINVAL');
+    assert.deepEqual(calls, [join(dir, 'report.txt')]);
+  } finally {
+    for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    await removeDirectory(dir);
+    await harness.stop();
+  }
+});

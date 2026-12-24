@@ -49,7 +49,7 @@ function publicView(record, observation) {
 }
 
 class Record {
-  constructor({ sessionId, runtimeSessionId, hostId, owner, host, label, command, shell, parent = null, mailbox = null, edge = null, takeover = null }) {
+  constructor({ sessionId, runtimeSessionId, hostId, owner, host, label, command, shell, cwd = null, parent = null, mailbox = null, edge = null, takeover = null }) {
     // The id the UI uses. The runtime's own id is only unique within one host
     // process, and the bridge pools several hosts, so it cannot be handed out
     // directly: two hosts would collide. The runtime id stays internal and is used
@@ -65,6 +65,7 @@ class Record {
     this.takeover = takeover;   // single-use authority to displace the owner; never leaves SessionBridge
     this.takenOver = false;
     this.label = label;
+    this.cwd = cwd;
     this.command = command;     // remembered locally; the runtime does not echo it
     this.shell = shell ?? null; // catalog entry, so the UI can gate Ctrl+C on its prompt
     this.lastRevision = 0;
@@ -134,6 +135,7 @@ export class SessionBridge extends EventEmitter {
       hostId: record.hostId,
       label: record.label,
       command: record.command,
+      cwd: record.cwd,
       shellId: record.shell?.id ?? null,
       // A heuristic prompt regex, exposed so the UI can gate Ctrl+C on an
       // observed readiness condition. Never a guarantee: see shell-catalog.js.
@@ -184,7 +186,7 @@ export class SessionBridge extends EventEmitter {
     // The bridge is the supervisor (#4): it asks for the takeover capability so a human can take the
     // keyboard from an agent without the agent's cooperation. The capability never leaves this
     // class -- the UI calls takeover() and the bridge does the displacing.
-    const params = { command, args, cwd, cols: size.cols, rows: size.rows, conptyDll, takeover: true };
+    const params = { command, args, cwd, cols: size.cols, rows: size.rows, conptyDll, takeover: true, styled: true };
     // Forwarded only when supplied. RuntimeClient.createSession substitutes its own
     // `env` when the param is undefined, so passing an explicit undefined here would
     // be harmless -- but omitting the key keeps "the caller did not ask" and "the
@@ -212,6 +214,9 @@ export class SessionBridge extends EventEmitter {
       owner: created.owner, host, parent: parent?.sessionId ?? null, mailbox: created.mailbox ?? null, edge: created.childMailbox ?? null,
       takeover: created.takeover ?? null,
       label: label ?? command, command: { command, args }, shell,
+      // Where the child starts: the runtime's own folder when the caller named none. Relative paths
+      // in the output are resolved against it (T-SEN-12); a later `cd` is not visible from here.
+      cwd: cwd ?? host.client.cwd ?? process.cwd(),
     });
     this.#records.set(record.sessionId, record);
     this.#absorb(record, created);
@@ -242,7 +247,7 @@ export class SessionBridge extends EventEmitter {
       let observation;
       try {
         observation = await client.call('terminal.wait', {
-          sessionId: record.runtimeSessionId, afterRevision: after, timeoutMs: WAIT_POLL_MS,
+          sessionId: record.runtimeSessionId, afterRevision: after, timeoutMs: WAIT_POLL_MS, styled: true,
         }, { timeoutMs: WAIT_POLL_MS + 5000 });
       } catch (error) {
         if (record.stopped) return;
@@ -514,7 +519,7 @@ export class SessionBridge extends EventEmitter {
         if (error.kind === 'stale-observation') {
           // Any output landing between the observe and the write invalidates it.
           // This is normal under load, not a fault.
-          const fresh = await record.host.client.call('terminal.observe', { sessionId: record.runtimeSessionId });
+          const fresh = await record.host.client.call('terminal.observe', { sessionId: record.runtimeSessionId, styled: true });
           this.#ingest(record, fresh);
           revision = fresh.revision;
           continue;
@@ -587,7 +592,7 @@ export class SessionBridge extends EventEmitter {
     // 'Invalid dimensions'; the caller is told what actually got applied.
     const clamped = applied.cols !== requested.cols || applied.rows !== requested.rows;
     const observation = await record.host.client.call('terminal.resize', {
-      sessionId: record.runtimeSessionId, owner: record.owner, cols: applied.cols, rows: applied.rows,
+      sessionId: record.runtimeSessionId, owner: record.owner, cols: applied.cols, rows: applied.rows, styled: true,
     });
     this.#ingest(record, observation);
     // terminal.resize returns before the child knows: convergence measured at
@@ -597,7 +602,7 @@ export class SessionBridge extends EventEmitter {
 
   async observe(sessionId) {
     const record = this.#get(sessionId);
-    const observation = await record.host.client.call('terminal.observe', { sessionId: record.runtimeSessionId });
+    const observation = await record.host.client.call('terminal.observe', { sessionId: record.runtimeSessionId, styled: true });
     this.#ingest(record, observation);
     return publicView(record, observation);
   }
@@ -608,7 +613,7 @@ export class SessionBridge extends EventEmitter {
     const record = this.#get(sessionId);
     const deadline = Date.now() + timeoutMs;
     for (;;) {
-      const observation = await record.host.client.call('terminal.observe', { sessionId: record.runtimeSessionId });
+      const observation = await record.host.client.call('terminal.observe', { sessionId: record.runtimeSessionId, styled: true });
       this.#ingest(record, observation);
       const view = publicView(record, observation);
       if (predicate(view)) return view;

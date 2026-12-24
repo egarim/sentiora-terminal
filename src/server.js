@@ -214,7 +214,7 @@ reserved+=1;
 try{return await createSessionInner(p);}finally{reserved-=1;}
 }
 async function createSessionInner(p){
-  const {command,args=[],cwd=process.cwd(),cols=120,rows=40,conptyDll,env,recordInput,recordBytes,recordFile,parent,closeChildren,takeover}=p;dimensions(cols,rows);
+  const {command,args=[],cwd=process.cwd(),cols=120,rows=40,conptyDll,env,recordInput,recordBytes,recordFile,parent,closeChildren,takeover,styled}=p;dimensions(cols,rows);
   if(typeof command!=='string'||!command||!Array.isArray(args)||args.some(a=>typeof a!=='string'))throw Error('Invalid command');
   if(conptyDll!==undefined&&typeof conptyDll!=='boolean')throw Error('Invalid conptyDll');
   // Keystrokes can carry secrets, so recording them is opt-in and the default is
@@ -310,7 +310,7 @@ async function createSessionInner(p){
   };
   inflight.add(record);
   let result;
-  const observation=(async()=>({...await s.observe(),owner:s.owner,recording:durable?durable.path:null,mailbox:mailbox.capability,...(edge?{childMailbox:edge.capability,parent:edge.parent}:{}),...(s.takeoverCapability?{takeover:s.takeoverCapability}:{})}))();
+  const observation=(async()=>({...await s.observe({styled:styled===true}),owner:s.owner,recording:durable?durable.path:null,mailbox:mailbox.capability,...(edge?{childMailbox:edge.capability,parent:edge.parent}:{}),...(s.takeoverCapability?{takeover:s.takeoverCapability}:{})}))();
   // If the race below times out, the observation is still pending; swallow its
   // eventual rejection so it cannot surface as an unhandled one.
   observation.catch(()=>{});
@@ -445,11 +445,11 @@ export async function dispatch(method,p,deferred,auth=null){
     p={...p,owner:s.owner,...(required==='mailbox'&&mailboxCapability?{capability:mailboxCapability}:{})};
   }
   switch(method){
-    case 'terminal.observe':return s.observe();
+    case 'terminal.observe':return s.observe({styled:p.styled===true});
     case 'terminal.type':return s.input(p);
     case 'terminal.key':if(!Object.hasOwn(keys,p.key))throw Error('Unknown key');return s.input({...p,text:keys[p.key]});
     case 'terminal.wait':{
-    const work=s.wait(p.afterRevision,p.timeoutMs);
+    const work=s.wait(p.afterRevision,p.timeoutMs,{styled:p.styled===true});
     if(!auth)return work;
     // A delegated wait is raced against its token's revocation: the answer to "may I still wait"
     // is no the moment the grant goes away.
@@ -476,7 +476,7 @@ export async function dispatch(method,p,deferred,auth=null){
     // Gated, unlike the stream: a recording can contain what was typed, which is
     // precisely what may hold a secret.
     case 'terminal.recording':if(p.owner!==s.owner)throw s.ownershipError(p.owner,'Ownership required');return s.recordingPayload();
-    case 'terminal.resize':return s.resize(p.owner,p.cols,p.rows);
+    case 'terminal.resize':return s.resize(p.owner,p.cols,p.rows,{styled:p.styled===true});
     case 'terminal.close':if(p.owner!==s.owner)throw s.ownershipError(p.owner,'Ownership required');await abandon(s);return true;
     // Cooperative handover (issue #4): the current owner gives input rights away, and the token
     // it held stops working at once. Deliberately not a preemptive takeover -- that needs an
