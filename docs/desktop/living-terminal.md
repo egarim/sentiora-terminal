@@ -63,10 +63,10 @@ revision. Consequences, stated plainly:
 - Escape sequences are **applied**, not forwarded: the test asserts no raw `\x1b[` reaches the UI.
 
 **What does not survive**
-- **Colour.** `translateToString()` returns plain text, so SGR attributes are lost. The UI applies
-  its own theme to a monochrome screen. When PR1 landed this was a *protocol* limitation; it is now a
-  **bridge** limitation — `terminal.stream` carries the original bytes with their escape sequences
-  intact, and the bridge simply has not been migrated to it.
+- **Colour.** `screen` is plain text, so on its own it loses SGR attributes. The bridge asks for
+  `styled: true`, and the runtime adds `styledRows`: one array of runs per row, with foreground,
+  background, bold, underline and inverse. The UI paints those (#191). Without the flag the response
+  is unchanged. Covered from a real process to the page by `E2E-18`.
 - **Lines that scroll past between two observations.** The bridge recovers scrollback by exact
   pure-shift matching between consecutive screens: if the previous screen moved up by exactly *k*
   rows and the remainder is identical, those *k* rows are recovered. No confident match means no

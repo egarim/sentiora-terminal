@@ -31,6 +31,8 @@ export interface SessionDescriptor {
   hostId: string;
   label: string;
   command: { command: string; args: string[] };
+  /** The folder the session started in. */
+  cwd: string | null;
   shellId: string | null;
   promptPattern: string | null;
   /** Bridge session id of the parent, or null for a root (issue #35). */

@@ -640,3 +640,33 @@ test('lost input is reported rather than presented as delivered', opts, async ()
     await backend.shutdown();
   }
 });
+
+// #191. The bridge's own styled-row test uses a stand-in runtime that supplies the rows, so it
+// passed while the real runtime never sent any. This one asks the real runtime.
+test('styled rows and the session folder reach the desktop from the real runtime', opts, async () => {
+  const backend = await createRealBackend();
+  try {
+    const script = "process.stdout.write('\\x1b[1;31mRED\\x1b[0m plain\\n');setTimeout(()=>{},60000)";
+    const session = await backend.bridge.create({ command: process.execPath, args: ['-e', script], cols: 40, rows: 6, cwd: process.cwd() });
+    await backend.bridge.waitUntil(session.sessionId, observation => observation.screen.includes('RED plain'), { timeoutMs: 30000 });
+    const { snapshot } = backend.bridge.attach(session.sessionId);
+    const row = snapshot.lines.findIndex(line => line.includes('RED plain'));
+    const red = snapshot.styledRows?.[row]?.find(run => run.text === 'RED');
+    assert.deepEqual({ fg: red?.fg, bold: red?.bold }, { fg: 31, bold: true });
+    assert.equal(snapshot.describe.cwd, process.cwd());
+    // Every request that answers with a screen must ask for styled rows: one that does not wipes the
+    // colours until the next change. Checked on the requests, because the pump's own answer races
+    // the resize's and would usually hide it.
+    const client = backend.pool.clients[0];
+    const call = client.call.bind(client);
+    const asked = [];
+    client.call = (method, params, ...rest) => { asked.push([method, params.styled]); return call(method, params, ...rest); };
+    await backend.bridge.resize(session.sessionId, 50, 6);
+    await backend.bridge.observe(session.sessionId);
+    const screens = asked.filter(([method]) => ['terminal.resize', 'terminal.observe', 'terminal.wait'].includes(method));
+    assert.ok(screens.some(([method]) => method === 'terminal.resize'));
+    assert.deepEqual(screens.filter(([, styled]) => styled !== true), []);
+  } finally {
+    await backend.shutdown();
+  }
+});

@@ -127,23 +127,32 @@ export interface PaintInput {
   rows: number;
   cols: number;
   cursor?: { x: number; y: number } | null;
-  /** Previously painted lines, or null to force a full repaint. */
+  /** Previously painted rows, as renderRows returned them, or null to force a full repaint. */
   previous?: string[] | null;
   resync?: boolean;
+}
+
+/**
+ * The rows exactly as they are written to the terminal. This, not the plain text, is what a caller
+ * keeps as `previous`: compared by plain text, a row that only lost its colour would look unchanged
+ * and keep the old one.
+ */
+export function renderRows({ lines, styledRows, rows, cols }: Pick<PaintInput, 'lines' | 'styledRows' | 'rows' | 'cols'>): string[] {
+  return Array.from({ length: Math.max(0, Math.min(rows, 4096)) }, (_, row) => {
+    // Cut by display cells, not UTF-16 units: a wide character counts two and a surrogate
+    // pair is never split.
+    const styled = styledRows?.[row];
+    return Array.isArray(styled) ? renderStyledRow(styled, cols) : truncateToWidth(sanitizeLine(lines[row] ?? ''), cols);
+  });
 }
 
 export function buildRepaint({ lines, styledRows, rows, cols, cursor, previous, resync }: PaintInput): string {
   const full = resync === true || !previous;
   const parts: string[] = [];
   const rowCount = Math.max(0, Math.min(rows, 4096));
+  const rendered = renderRows({ lines, styledRows, rows, cols });
   for (let row = 0; row < rowCount; row += 1) {
-    // Cut by display cells, not UTF-16 units: a wide character counts two and a surrogate
-    // pair is never split. A styled row is compared by its rendered form, so a change of
-    // attributes alone still repaints it.
-    const styled = styledRows?.[row];
-    const line = Array.isArray(styled)
-      ? renderStyledRow(styled, cols)
-      : truncateToWidth(sanitizeLine(lines[row] ?? ''), cols);
+    const line = rendered[row]!;
     if (!full && previous?.[row] === line) continue;
     // Move to the row, write it, then clear to end of line so shrinking content
     // does not leave the previous row's tail behind.

@@ -65,8 +65,8 @@ export function styledRowOf(line,cols){
 }
 // The viewport as a desktop frame: the plain lines every consumer already reads (recording,
 // MCP and terminal.observe keep using these and only these) plus, alongside them, one array of
-// styled runs per row for a client that can paint attributes. Not part of the JSON-RPC
-// observation, so no existing response changes shape.
+// styled runs per row for a client that can paint attributes. Added to an observation only when
+// the request asks with `styled: true`, so no existing response changes shape.
 export function styledFrameOf(terminal){
   const b=terminal.buffer.active,lines=[],styledRows=[];
   for(let i=0;i<terminal.rows;i++){
@@ -189,7 +189,7 @@ export class Session {
     return {cols:t.cols,rows:t.rows,cursor:{x:b.cursorX,y:b.cursorY},screen:Array.from({length:t.rows},(_,i)=>b.getLine(b.baseY+i)?.translateToString(true)??'').join('\n')};
   }
   // Plain lines plus styled rows of the current viewport (T-SEN-11). Deliberately separate
-  // from observationSync so terminal.observe/wait/stream keep their exact shape.
+  // from observationSync so an observation keeps its exact shape unless styled rows are asked for.
   styledFrame(){return styledFrameOf(this.terminal);}
   // The full observation, synchronously. observe() is this after awaiting the write
   // chain; stream() needs it WITHOUT a second await, because every await is a point
@@ -202,9 +202,12 @@ export class Session {
     // comparing responses sees no difference at all.
     return {sessionId:this.id,pid:this.pid,state:this.state,revision:this.revision,running:!this.exit&&!this.closed,exit:this.exit,cols:snap.cols,rows:snap.rows,writeErrors:this.writeErrors,renderErrors:this.renderErrors,cursor:snap.cursor,screen:snap.screen,idleMilliseconds:Date.now()-this.lastActivity};
   }
-  async observe(){
+  // `styled` adds the styled rows, read in the same synchronous block as the screen: an await
+  // between the two could pair one revision's text with another's colours.
+  async observe({styled=false}={}){
     await this.pending;
-    return this.observationSync();
+    const observation=this.observationSync();
+    return styled?{...observation,styledRows:this.styledFrame().styledRows}:observation;
   }
   /**
    * The error for a token that is not this session's owner.
@@ -231,7 +234,7 @@ export class Session {
     // caller asked for input recording at create time.
     this.pty.write(text);this.recording.recordInput(text);this.changed();return {revision:this.revision};
   }
-  async wait(after,timeout=1000){
+  async wait(after,timeout=1000,options){
     if(!Number.isSafeInteger(after)||after<0||!Number.isFinite(timeout)||timeout<0)throw Error('Invalid wait');
     await this.pending;
     if(this.revision===after&&!this.exit&&!this.closed)await new Promise(resolve=>{
@@ -239,14 +242,14 @@ export class Session {
       if(this.waiters.size>=MAX_WAITERS)throw Error('Too many waiters');
       const timer=setTimeout(wake,Math.min(timeout,30000));this.waiters.add(wake);
     });
-    return this.observe();
+    return this.observe(options);
   }
-  async resize(owner,cols,rows){
+  async resize(owner,cols,rows,options){
     await this.pending;
     if(owner!==this.owner||this.closed||this.exit)throw owner!==this.owner
       ? this.ownershipError(owner,'Resize denied')
       : Error('Resize denied');
-    dimensions(cols,rows);this.pty.resize(cols,rows);this.terminal.resize(cols,rows);this.recording.recordResize(cols,rows);this.changed();return this.observe();
+    dimensions(cols,rows);this.pty.resize(cols,rows);this.terminal.resize(cols,rows);this.recording.recordResize(cols,rows);this.changed();return this.observe(options);
   }
   // Read-only live stream (issue #27). A watcher polls with the cursor it was last
   // given; it never needs the owner token and never receives one, and there is no

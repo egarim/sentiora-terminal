@@ -26,6 +26,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { basename, extname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import { detectShells, resolveShell, validateCustomShell } from '../bridge/shell-catalog.js';
 import { resolveAnimation } from '../bridge/settings.js';
@@ -678,6 +679,9 @@ function checkedPath(path) {
   if (typeof path !== 'string' || path === '' || path.includes('\0') || path.length > 4096) {
     throw pathError('invalid-path', 'EINVAL', 'path must be a non-empty string');
   }
+  // `~` is the user's own home, which only this side knows. Expanded before every check below and
+  // in fs.open, so a runnable file is refused however it was spelled.
+  if (path === '~' || /^~[\\/]/.test(path)) path = join(homedir(), path.slice(1));
   // Relative paths are resolved by the UI against the session folder; here one would silently
   // mean "relative to wherever the bridge was started", which is never what was clicked.
   if (!isAbsolute(path)) {

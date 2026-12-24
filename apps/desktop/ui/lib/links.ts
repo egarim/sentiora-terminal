@@ -63,6 +63,9 @@ export function isAbsolutePath(path: string): boolean {
   return (path.startsWith('/') && !path.startsWith('//')) || WINDOWS_ABSOLUTE.test(path) || UNC.test(path);
 }
 
+/** `~/...` names one place whatever the session folder is; the bridge expands it. */
+const isHomePath = (path: string): boolean => /^~[\\/]./.test(path);
+
 function looksLikePath(token: string): boolean {
   if (token.length < 2 || token.includes('\0')) return false;
   if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(token)) return false; // a URL, not a path
@@ -88,7 +91,7 @@ export function findPathCandidates(line: string): PathCandidate[] {
     // Compiler style `file.ts:12:3`: the link is the file, not the position.
     text = text.replace(LINE_COLUMN, '');
     if (!looksLikePath(text)) continue;
-    found.push({ text, start, end: start + text.length, absolute: isAbsolutePath(text) });
+    found.push({ text, start, end: start + text.length, absolute: isAbsolutePath(text) || isHomePath(text) });
   }
   return found;
 }
@@ -134,7 +137,7 @@ export function isRunnable(path: string, info: PathInfo): boolean {
 }
 
 /**
- * What a click on `path` may offer. A plain file opens itself; a folder opens itself; anything
+ * What a click on `path` may offer. A plain file opens itself or its folder; a folder opens itself; anything
  * that could run -- an executable, a script, a bundle -- offers only the folder that holds it.
  * A path that does not exist offers nothing.
  */
@@ -142,7 +145,7 @@ export async function getPathActions(path: string, stat: StatPath): Promise<Path
   const info = await stat(path);
   if (!info) return [];
   if (isRunnable(path, info)) return ['open-folder'];
-  if (info.kind === 'file') return ['open-file'];
+  if (info.kind === 'file') return ['open-file', 'open-folder'];
   return ['open-folder'];
 }
 

@@ -64,3 +64,18 @@ test('T-SEN-08-U1 plainTextOf interprets escapes, resolves carriage returns and 
   assert.equal(text, 'red green\r\nprogress 100%\r\na line long enough to wrap past twenty columns\r\n'
     + Array.from({ length: 8 }, (_, i) => `row${i}\r\n`).join(''));
 });
+test('styled rows are added only when asked for, so every other response keeps its shape',async()=>{
+  // A real emulator: the shared fixture's stand-in has no cells to read a style from.
+  const {default:{Terminal}}=await import('@xterm/headless');
+  let output;const disposable={dispose(){}};
+  const s=new Session({pid:1,onData:f=>(output=f,disposable),onExit:()=>disposable,write(){},kill(){},resize(){}},new Terminal({cols:20,rows:2,allowProposedApi:true}));
+  output('\x1b[31mhi\x1b[0m');
+  const plain=await s.observe();
+  assert.equal('styledRows' in plain,false);
+  const styled=await s.observe({styled:true});
+  assert.equal(styled.styledRows[0][0].fg,31);
+  assert.deepEqual(Object.keys(styled).filter(k=>!(k in plain)),['styledRows']);
+  assert.equal('styledRows' in await s.wait(0,0),false);
+  assert.equal((await s.wait(0,0,{styled:true})).styledRows[0][0].text,'hi');
+  await s.close();
+});
