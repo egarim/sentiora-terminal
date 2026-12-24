@@ -214,7 +214,7 @@ reserved+=1;
 try{return await createSessionInner(p);}finally{reserved-=1;}
 }
 async function createSessionInner(p){
-  const {command,args=[],cwd=process.cwd(),cols=120,rows=40,conptyDll,env,recordInput,recordBytes,recordFile,parent,closeChildren,takeover,styled}=p;dimensions(cols,rows);
+  const {command,args=[],cwd=process.cwd(),cols=120,rows=40,conptyDll,env,recordInput,recordBytes,recordFile,parent,closeChildren,takeover,styled,blocks}=p;dimensions(cols,rows);
   if(typeof command!=='string'||!command||!Array.isArray(args)||args.some(a=>typeof a!=='string'))throw Error('Invalid command');
   if(conptyDll!==undefined&&typeof conptyDll!=='boolean')throw Error('Invalid conptyDll');
   // Keystrokes can carry secrets, so recording them is opt-in and the default is
@@ -310,7 +310,7 @@ async function createSessionInner(p){
   };
   inflight.add(record);
   let result;
-  const observation=(async()=>({...await s.observe({styled:styled===true}),owner:s.owner,recording:durable?durable.path:null,mailbox:mailbox.capability,...(edge?{childMailbox:edge.capability,parent:edge.parent}:{}),...(s.takeoverCapability?{takeover:s.takeoverCapability}:{})}))();
+  const observation=(async()=>({...await s.observe({styled:styled===true,blocks:blocks===true}),owner:s.owner,recording:durable?durable.path:null,mailbox:mailbox.capability,...(edge?{childMailbox:edge.capability,parent:edge.parent}:{}),...(s.takeoverCapability?{takeover:s.takeoverCapability}:{})}))();
   // If the race below times out, the observation is still pending; swallow its
   // eventual rejection so it cannot surface as an unhandled one.
   observation.catch(()=>{});
@@ -384,7 +384,7 @@ async function runToExit(p){
 // answer whichever layer decided it.
 const unauthorized=message=>Object.assign(new Error(message),{code:-32001});
 const SCOPE_FOR_METHOD=Object.freeze({
-  'terminal.observe':'observe','terminal.wait':'observe','terminal.stream':'observe','terminal.list':'observe',
+  'terminal.observe':'observe','terminal.wait':'observe','terminal.stream':'observe','terminal.list':'observe','terminal.blocks':'observe',
   'terminal.type':'input','terminal.key':'input','terminal.resize':'input','terminal.close':'input',
   'terminal.post':'mailbox','terminal.mailbox':'mailbox',
   'terminal.recording':'record',
@@ -403,7 +403,7 @@ export const METHODS=Object.freeze([
   'initialize','terminal.create','terminal.run','terminal.list','terminal.observe','terminal.type',
   'terminal.key','terminal.wait','terminal.stream','terminal.recording','terminal.resize',
   'terminal.close','terminal.post','terminal.mailbox','terminal.grant','terminal.revoke',
-  'terminal.takeover','terminal.handover',
+  'terminal.takeover','terminal.handover','terminal.blocks',
 ]);
 export async function dispatch(method,p,deferred,auth=null){
   if(!Array.isArray(deferred))throw Error('dispatch requires a deferred sink');
@@ -418,7 +418,7 @@ export async function dispatch(method,p,deferred,auth=null){
   // issue #27, so a client can feature-detect it instead of probing for an Unknown
   // method error. Additive: protocolVersion stays 1 because nothing existing
   // changed shape.
-  if(method==='initialize')return {protocolVersion:CONTRACT_VERSION,platform:process.platform,arch:process.arch,conptyDll:conptyDllDefault,ptyPatched,stream:1,recording:1,mailbox:1,run:1};
+  if(method==='initialize')return {protocolVersion:CONTRACT_VERSION,platform:process.platform,arch:process.arch,conptyDll:conptyDllDefault,ptyPatched,stream:1,recording:1,mailbox:1,run:1,blocks:1};
   if(method==='terminal.create'){const created=await createSession(p);deferred.push(created);return created.result;}
   // Nothing deferred: the run's session is already gone when its answer is written, so a lost
   // answer strands nothing. A run spawns a process, so it is deliberately absent from
@@ -445,11 +445,13 @@ export async function dispatch(method,p,deferred,auth=null){
     p={...p,owner:s.owner,...(required==='mailbox'&&mailboxCapability?{capability:mailboxCapability}:{})};
   }
   switch(method){
-    case 'terminal.observe':return s.observe({styled:p.styled===true});
+    case 'terminal.observe':return s.observe({styled:p.styled===true,blocks:p.blocks===true});
+    // Read-only, like observe: what it returns was all on the screen or in the stream already.
+    case 'terminal.blocks':return s.commandBlocks();
     case 'terminal.type':return s.input(p);
     case 'terminal.key':if(!Object.hasOwn(keys,p.key))throw Error('Unknown key');return s.input({...p,text:keys[p.key]});
     case 'terminal.wait':{
-    const work=s.wait(p.afterRevision,p.timeoutMs,{styled:p.styled===true});
+    const work=s.wait(p.afterRevision,p.timeoutMs,{styled:p.styled===true,blocks:p.blocks===true});
     if(!auth)return work;
     // A delegated wait is raced against its token's revocation: the answer to "may I still wait"
     // is no the moment the grant goes away.
@@ -476,7 +478,7 @@ export async function dispatch(method,p,deferred,auth=null){
     // Gated, unlike the stream: a recording can contain what was typed, which is
     // precisely what may hold a secret.
     case 'terminal.recording':if(p.owner!==s.owner)throw s.ownershipError(p.owner,'Ownership required');return s.recordingPayload();
-    case 'terminal.resize':return s.resize(p.owner,p.cols,p.rows,{styled:p.styled===true});
+    case 'terminal.resize':return s.resize(p.owner,p.cols,p.rows,{styled:p.styled===true,blocks:p.blocks===true});
     case 'terminal.close':if(p.owner!==s.owner)throw s.ownershipError(p.owner,'Ownership required');await abandon(s);return true;
     // Cooperative handover (issue #4): the current owner gives input rights away, and the token
     // it held stops working at once. Deliberately not a preemptive takeover -- that needs an

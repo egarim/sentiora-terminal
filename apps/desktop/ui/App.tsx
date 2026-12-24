@@ -52,6 +52,7 @@ export function App() {
   const [statuses, setStatuses] = useState<Record<string, PaneStatus>>({});
   const [descriptors, setDescriptors] = useState<Record<string, SessionDescriptor>>({});
   const [historyOpen, setHistoryOpen] = useState<Record<string, boolean>>({});
+  const [commandsOpen, setCommandsOpen] = useState<Record<string, boolean>>({});
   const [showSettings, setShowSettings] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -227,11 +228,13 @@ export function App() {
       delete next[leafId];
       return next;
     });
-    setHistoryOpen(current => {
-      const next = { ...current };
-      delete next[leafId];
-      return next;
-    });
+    for (const forget of [setHistoryOpen, setCommandsOpen]) {
+      forget(current => {
+        const next = { ...current };
+        delete next[leafId];
+        return next;
+      });
+    }
     if (!nextRoot || remaining.length === 0) {
       setTabs(current => current.filter(entry => entry.id !== tab.id));
       setActiveTabId(() => {
@@ -378,6 +381,9 @@ export function App() {
       case 'toggleHistory':
         if (focusedLeafId) setHistoryOpen(current => ({ ...current, [focusedLeafId]: !current[focusedLeafId] }));
         break;
+      case 'toggleCommands':
+        if (focusedLeafId) setCommandsOpen(current => ({ ...current, [focusedLeafId]: !current[focusedLeafId] }));
+        break;
       case 'toggleSettings': setShowSettings(current => !current); break;
       case 'showShortcuts': setShowShortcuts(true); break;
     }
@@ -497,10 +503,12 @@ export function App() {
         themeId={themeId}
         active={leafId === focusedLeafId}
         showHistory={historyOpen[leafId] === true}
+        showCommands={commandsOpen[leafId] === true}
         onTakeOver={sessionId => { void takeOver(sessionId); }}
         onStatus={onStatus}
         onFocusPane={id => mutateActiveTab(entry => ({ ...entry, activeLeafId: id }))}
         onToggleHistory={id => setHistoryOpen(current => ({ ...current, [id]: !current[id] }))}
+        onToggleCommands={id => setCommandsOpen(current => ({ ...current, [id]: !current[id] }))}
         onClosePane={id => { void closePane(id); }}
       />
     );

@@ -81,6 +81,7 @@ const STEPS = [
     (r, ctx) => { ctx.revision = r.revision; }],
   ['terminal.wait', ctx => ({ sessionId: ctx.sessionId, afterRevision: ctx.revision, timeoutMs: 250 })],
   ['terminal.stream', ctx => ({ sessionId: ctx.sessionId, afterSequence: 0, timeoutMs: 0 })],
+  ['terminal.blocks', ctx => ({ sessionId: ctx.sessionId })],
   ['terminal.recording', ctx => ({ sessionId: ctx.sessionId, owner: ctx.owner })],
   ['terminal.resize', ctx => ({ sessionId: ctx.sessionId, owner: ctx.owner, cols: 100, rows: 30 })],
   ['terminal.post', ctx => ({ sessionId: ctx.sessionId, capability: ctx.mailbox, payload: { from: 'contract' } })],

@@ -69,7 +69,7 @@ result. Error codes are explained in §5.
 
 | Method | Request fields | Result fields | Error codes |
 | --- | --- | --- | --- |
-| `initialize` | `contractVersion` | `protocolVersion`, `platform`, `arch`, `conptyDll`, `ptyPatched`, `stream`, `recording`, `mailbox`, `run` | `-32003` |
+| `initialize` | `contractVersion` | `protocolVersion`, `platform`, `arch`, `conptyDll`, `ptyPatched`, `stream`, `recording`, `mailbox`, `run`, `blocks` | `-32003` |
 | `terminal.create` | `command`, `args`, `cwd`, `cols`, `rows`, `env`, `conptyDll`, `recordInput`, `recordBytes`, `recordFile`, `parent`, `closeChildren`, `takeover` | `sessionId`, `owner`, `pid`, `state`, `revision`, `running`, `exit`, `cols`, `rows`, `cursor`, `screen`, `writeErrors`, `renderErrors`, `idleMilliseconds`, `recording`, `mailbox` | `-32000`, `-32003` |
 | `terminal.run` | `command`, `args`, `cwd`, `cols`, `rows`, `env`, `conptyDll`, `timeoutMs`, `recordFile` | `exitCode`, `signal`, `plainText`, `finalScreen`, `recordFile` | `-32000`, `-32002`, `-32003` |
 | `terminal.list` | *(none)* | each entry: `sessionId`, `pid`, `state`, `revision`, `running`, `exit`, `cols`, `rows`, `cursor`, `screen`, `writeErrors`, `renderErrors`, `idleMilliseconds`, `parent` | `-32003` |
@@ -78,6 +78,7 @@ result. Error codes are explained in §5.
 | `terminal.key` | `sessionId`, `owner`, `revision`, `key` | `revision` | `-32000`, `-32003` |
 | `terminal.wait` | `sessionId`, `afterRevision`, `timeoutMs` | `sessionId`, `pid`, `state`, `revision`, `running`, `exit`, `cols`, `rows`, `cursor`, `screen`, `writeErrors`, `renderErrors`, `idleMilliseconds` | `-32000`, `-32003` |
 | `terminal.stream` | `sessionId`, `afterSequence`, `timeoutMs` | `sessionId`, `state`, `running`, `exit`, `oldestSequence`, `truncated`, `droppedEvents`, `inputRecorded`, `resync`, `revision`, `snapshot`, `events`, `nextSequence`, `latestSequence` | `-32000`, `-32003` |
+| `terminal.blocks` | `sessionId` | `sessionId`, `version`, `dropped`, `blocks` | `-32000`, `-32003` |
 | `terminal.recording` | `sessionId`, `owner` | `sessionId`, `revision`, `events`, `inputRecorded`, `initialCols`, `initialRows`, `truncated`, `droppedEvents`, `droppedBytes`, `bytes`, `oldestSequence`, `latestSequence`, `startedAt` | `-32000`, `-32003` |
 | `terminal.resize` | `sessionId`, `owner`, `cols`, `rows` | `sessionId`, `pid`, `state`, `revision`, `running`, `exit`, `cols`, `rows`, `cursor`, `screen`, `writeErrors`, `renderErrors`, `idleMilliseconds` | `-32000`, `-32003` |
 | `terminal.close` | `sessionId`, `owner` | `true` | `-32000`, `-32003` |
@@ -89,7 +90,9 @@ result. Error codes are explained in §5.
 | `terminal.handover` | `sessionId`, `owner` | `owner` | `-32000`, `-32003` |
 
 `terminal.create`, `terminal.observe`, `terminal.wait` and `terminal.resize` also accept `styled: true`,
-which adds `styledRows` to the observation. Without it the response has exactly the fields above.
+which adds `styledRows` to the observation, and `blocks: true`, which adds `blocksVersion`. Without them
+the response has exactly the fields above. `blocksVersion` changes when a command starts or ends, which is
+when `terminal.blocks` is worth calling again.
 
 Some fields appear only in certain cases. `terminal.create` adds `childMailbox` and `parent` when
 `parent` was given, and `takeover` when `takeover: true` was given. `terminal.run` adds

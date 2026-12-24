@@ -99,28 +99,32 @@ export interface Frame {
    * supplied them. `lines` stays the plain text; this is an addition for painting.
    */
   styledRows?: StyledRun[][];
+  /** Changes whenever a command starts or ends; the blocks are fetched separately. */
+  blocksVersion: number;
   scrollbackLength: number;
   /** Present on the initial snapshot only. */
   scrollback?: string[];
   describe?: SessionDescriptor;
 }
 
-/**
- * One command bracketed by OSC 133 marks (T-SEN-13), as produced by parseOsc133 in
- * src/shell-integration.js. `exitCode` is null while the command is still running.
- */
+/** One command, from the OSC 133 marks its shell sent (T-SEN-13, src/command-blocks.js). */
 export interface CommandBlock {
+  id: number;
   command: string;
   output: string[];
+  /** Null while the command runs, and when the shell reported no code. */
   exitCode: number | null;
-  start: number;
-  end: number;
   complete: boolean;
+  /** The start of the output is missing: it was too long to keep. */
+  truncated: boolean;
 }
 
-/** What a pane knows about shell-integration marks: empty when the shell emits none. */
-export interface CommandBlockSession {
+export interface CommandBlockList {
+  version: number;
+  dropped: number;
   blocks: CommandBlock[];
+  /** The line that turns the marks on for this shell, or null when there is no snippet for it. */
+  setup: { profile: string; line: string } | null;
 }
 
 export interface HostInfo {

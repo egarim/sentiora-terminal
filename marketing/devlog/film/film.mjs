@@ -26,10 +26,12 @@ await scene.prepare(work);
 
 const settings = new SettingsStore({ path: join(out, 'settings.json') });
 await settings.load();
+// A scene may choose its window: {width, height, scale, fontSize}, in CSS pixels.
+const view = { width: 1600, height: 900, scale: 1, fontSize: 24, ...scene.view };
 await settings.updateAndSave({
   onboarding: { completed: true },
   layout: { restoreTabs: false },
-  appearance: { themeSource: 'dark', fontSize: 24, fontFamily: 'Ubuntu Sans Mono, Noto Sans Mono CJK SC, Noto Color Emoji, monospace' },
+  appearance: { themeSource: 'dark', fontSize: view.fontSize, fontFamily: 'Ubuntu Sans Mono, Noto Sans Mono CJK SC, Noto Color Emoji, monospace' },
 });
 const backend = await createRealBackend();
 // The UI rightly refuses to name a command, so the demo shell (clean prompt, neutral folder) is
@@ -37,23 +39,26 @@ const backend = await createRealBackend();
 const create = backend.bridge.create.bind(backend.bridge);
 backend.bridge.create = options => create({
   ...options, command: '/bin/bash', args: ['--noprofile', '--rcfile', join(work, '.rc'), '-i'], cwd: work, label: 'pizza-rocket',
+  shell: { id: 'bash', family: 'bash', promptPattern: null },
 });
 const token = generateToken();
 const server = new IpcServer({ bridge: backend.bridge, settings, token, staticRoot: join(root, 'apps/desktop/dist') });
 const { url } = await server.listen();
-const browser = await chromium.launch({ channel: 'chrome' });
+// The scale is a browser flag because a screencast ignores an emulated deviceScaleFactor and would
+// come out at CSS size, too soft to enlarge.
+const browser = await chromium.launch({ channel: 'chrome', args: view.scale === 1 ? [] : [`--force-device-scale-factor=${view.scale}`, `--window-size=${view.width},${view.height}`] });
 const frames = [], marks = [], writes = [];
 try {
-  const context = await browser.newContext({ viewport: { width: 1600, height: 900 }, colorScheme: 'dark' });
+  const context = await browser.newContext({ viewport: view.scale === 1 ? { width: view.width, height: view.height } : null, colorScheme: 'dark' });
   const page = await context.newPage();
-  // Redaction: the work folder's real location never reaches a frame.
-  await page.addInitScript(prefix => {
+  // Redaction: the real locations of the work folder and the checkout never reach a frame.
+  await page.addInitScript(places => {
     const scrub = node => {
       const walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
-      while (walk.nextNode()) if (walk.currentNode.data.includes(prefix)) walk.currentNode.data = walk.currentNode.data.replaceAll(prefix, '~/pizza-rocket');
+      while (walk.nextNode()) for (const [real, shown] of places) if (walk.currentNode.data.includes(real)) walk.currentNode.data = walk.currentNode.data.replaceAll(real, shown);
     };
     new MutationObserver(() => document.body && scrub(document.body)).observe(document, { childList: true, subtree: true, characterData: true });
-  }, work);
+  }, [[work, '~/pizza-rocket'], [root, '~/sentiora-terminal']]);
   await page.goto(`${url}/#token=${token}`);
   page.on('pageerror', error => console.error('page error:', error.message));
   await page.locator('.pane').first().waitFor({ timeout: 15000 }).catch(async error => {
@@ -70,10 +75,10 @@ try {
     writes.push(writeFile(join(out, file), Buffer.from(data, 'base64')));
     cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
   });
-  await cdp.send('Page.startScreencast', { format: 'png', everyNthFrame: 1 });
+  await cdp.send('Page.startScreencast', { format: 'png', everyNthFrame: 1, maxWidth: view.width * view.scale, maxHeight: view.height * view.scale });
   const wait = ms => page.waitForTimeout(ms);
   await scene.play({
-    page, wait,
+    page, wait, root,
     mark: name => marks.push({ name, t: Math.round(Date.now() - start * 1000) }),
     type: async (text, { enter = true } = {}) => {
       await page.keyboard.type(text, { delay: 65 });

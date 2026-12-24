@@ -20,6 +20,7 @@ export interface PaneStatus {
   exit: ExitInfo | null;
   coalesced: number;
   scrollbackLines: number;
+  blocksVersion: number;
   lastError: string | null;
   lastClampedResize: string | null;
 }
@@ -55,6 +56,7 @@ function initialStatus(sessionId: string): PaneStatus {
     exit: null,
     coalesced: 0,
     scrollbackLines: 0,
+    blocksVersion: 0,
     lastError: null,
     lastClampedResize: null,
   };
@@ -166,6 +168,7 @@ export function useTerminalSession(options: TerminalSessionOptions) {
       backendLost: frame.backendLost,
       exit: frame.exit,
       scrollbackLines: frame.scrollbackLength,
+      blocksVersion: frame.blocksVersion,
       coalesced: coalescedRef.current,
     });
   }, [publish]);
