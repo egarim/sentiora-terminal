@@ -427,20 +427,29 @@ starts, `B` where the command line starts, `C` where output starts, and `D;n` wi
 `$?` in bash and zsh (read in the first statement of the prompt hook, before anything resets it) and
 `$LASTEXITCODE` in PowerShell (`1` for a failed cmdlet that set no native exit code).
 
-`parseOsc133` in `src/shell-integration.js` turns marked output into `{blocks, lines}`: one block per
-command with its command string, output lines, exit code and the offsets it covers, and everything
-outside a block left as classic lines exactly as it arrived. Without a `C` the command is the text
-between `A` and `B`. A block that has no `D` yet is reported with `complete: false`. It is tested in
-`test/shell-integration.test.js`, which also runs the bash and zsh hooks when those shells exist.
+`CommandBlocks` in `src/command-blocks.js` listens for the marks in the session's emulator and reads
+the text back from the screen as each one arrives, so a command is what ended up on the line (not the
+typo and the backspaces) and a progress bar is its last state. A command with no `C`, such as an empty
+line or Ctrl+C at the prompt, makes no block. A full-screen program leaves a block with no output.
 
-`CommandBlocks.tsx` renders each block's command and an exit-code badge that says the code in words.
-`TerminalView` shows it instead of the classic output when `session.blocks` is non-empty; the xterm
-viewport stays mounted underneath, hidden.
+- **Limits:** the last 100 commands, 500 lines each and 256 Ki characters in total. A block says when
+  the start of its output is missing.
+- **Transport:** an observation asked for with `blocks: true` carries only `blocksVersion`; the list
+  comes from `terminal.blocks`. The bridge puts the version in each frame, and the UI fetches the list
+  from `GET /api/sessions/:id/blocks` when it is open and the version moves.
+- **On screen:** Alt+B, or ☰ in the pane header, opens the list beside the terminal. The terminal is
+  never hidden. When a shell sends no marks, the list shows the line to add to the profile; Sentiora
+  does not edit the profile.
+- **Trust:** any program can print these marks, so a block's exit code is a claim. Use `terminal.run`
+  when the exit code is evidence.
 
-**Not wired yet.** The bridge consumes `terminal.observe`, whose rendered screens have already
-consumed the OSC sequences, so no caller passes `session` today and every pane shows classic output.
-Feeding blocks needs the raw byte stream (`terminal.stream`, issue #27) in the bridge and
-`useTerminalSession`, which this task does not change.
+Tested from a real bash to the page (`E2E-21`, `E2E-22`, `test/command-blocks.test.js`). The zsh and
+PowerShell snippets have not been run through the app, and PowerShell without PSReadLine sends no `C`,
+so it lists nothing.
+
+`parseOsc133` in `src/shell-integration.js` parses the same marks out of raw text. The app does not use
+it; `test/shell-integration.test.js` uses it to check the snippets.
+
 ## 8. BLOCKED: Tauri 2 packaging
 
 Issue #7 asks to "validate platform webview latency and packaging, document fallback if unsuitable".

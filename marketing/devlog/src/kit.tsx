@@ -21,6 +21,16 @@ export const Stage = ({ children, style }: { children: ReactNode; style?: CSSPro
   <AbsoluteFill style={{ background: C.bg, color: C.text, fontFamily: SANS, ...style }}>{children}</AbsoluteFill>
 );
 
+/**
+ * The space kept free for the presenter's camera: the same 16:9 box on every slide, so one overlay
+ * position works for the whole video. Repeated in README.md; change both.
+ */
+export const CAMERA = { wide: { x: 1216, y: 689, width: 624, height: 351 }, tall: { x: 308, y: 110, width: 720, height: 405 } };
+export const CameraSpace = () => {
+  const { x, y, width, height } = useTall() ? CAMERA.tall : CAMERA.wide;
+  return <div style={{ position: 'absolute', left: x, top: y, width, height, boxSizing: 'border-box', borderRadius: 12, border: `2px solid ${C.line}`, background: '#14161b' }} />;
+};
+
 export type Mood = 'flat' | 'shock' | 'smug' | 'happy';
 
 /** The mascot is a terminal cursor that grew legs. Grey until colour works. */
@@ -53,16 +63,18 @@ export const Mascot = ({ mood, color = C.grey, size }: { mood: Mood; color?: str
   );
 };
 
-/** Real footage: the top left of the app's terminal pane, cropped so the text is readable on a phone. */
-const CROP = { x: 261, y: 99, w: 800, videoW: 1600 };
+/** Which part of a clip to show, in the clip's own pixels. The default is the top left of episode 1's terminal. */
+export type Crop = { x: number; y: number; w: number; videoW: number };
+const CROP: Crop = { x: 261, y: 99, w: 800, videoW: 1600 };
+/** Real footage, cropped so the text is readable on a phone. */
 /** `hold` is the second of the clip to freeze on, so a finished screen can stay up while it is explained. */
-export const Footage = ({ clip, from, hold, rate = 1, width, height, zoom = 1, focusY = 0, label }: { clip: string; from: number; hold?: number; rate?: number; width: number; height: number; zoom?: number; focusY?: number; label?: string }) => {
-  const { fps } = useVideoConfig(); const s = (width / CROP.w) * zoom;
+export const Footage = ({ clip, from, hold, rate = 1, width, height, zoom = 1, focusY = 0, label, crop = CROP }: { crop?: Crop; clip: string; from: number; hold?: number; rate?: number; width: number; height: number; zoom?: number; focusY?: number; label?: string }) => {
+  const { fps } = useVideoConfig(); const s = (width / crop.w) * zoom;
   const stop = hold === undefined ? Infinity : Math.round(((hold - from) / rate) * fps);
   return (
     <div style={{ width, height, position: 'relative', overflow: 'hidden', background: C.bg }}>
       <Freeze frame={Number.isFinite(stop) ? stop : 0} active={frame => frame >= stop}>
-        <OffthreadVideo muted src={staticFile(clip)} startFrom={Math.round(from * fps)} playbackRate={rate} style={{ position: 'absolute', width: CROP.videoW * s, left: -CROP.x * s, top: -(CROP.y + focusY) * s, maxWidth: 'none' }} />
+        <OffthreadVideo muted src={staticFile(clip)} startFrom={Math.round(from * fps)} playbackRate={rate} style={{ position: 'absolute', width: crop.videoW * s, left: -crop.x * s, top: -(crop.y + focusY) * s, maxWidth: 'none' }} />
       </Freeze>
       {label ? <div style={{ position: 'absolute', right: 18, bottom: 16, fontFamily: MONO, fontSize: 28, background: C.panel, border: `2px solid ${C.line}`, borderRadius: 8, padding: '5px 14px' }}>{label}</div> : null}
     </div>
@@ -127,24 +139,44 @@ export const Slide = ({ title, file, lines, steps, result, resultTitle, note, no
   note: ReactNode; noteAt?: number; mood?: Mood; color?: string; page: string;
 }) => {
   const tall = useTall(); const pop = ease(useCurrentFrame(), noteAt, noteAt + 14);
-  const box = tall ? { code: [976, 580], out: [976, 620] } : { code: [980, 590], out: [736, 590] };
+  const box = tall ? { code: [972, 470], out: [972, 400] } : { code: [1064, 662], out: [620, 441] };
   // As large as fits: the font's advance is 0.55 em, and every line has a two character gutter.
   const longest = Math.max(...lines.map(line => line.length)) + 1;
   const size = Math.floor(Math.min(36, (box.code[0]! - 44) / (0.55 * longest), (box.code[1]! - 40) / (1.52 * lines.length)));
+  const code = <Panel title={file} width={box.code[0]!} height={box.code[1]!}><Code lines={lines} steps={steps} size={size} /></Panel>;
+  const out = <Panel title={resultTitle} width={box.out[0]!} height={box.out[1]!}>{result(box.out[0]!, box.out[1]!, tall)}</Panel>;
+  const words = <div style={{ opacity: pop, fontSize: tall ? 38 : 34, fontWeight: 550, lineHeight: 1.3, textWrap: 'balance' }}>{note}</div>;
+  const at = (left: number, top: number): CSSProperties => ({ position: 'absolute', left, top });
+  const heading = (
+    <div style={{ ...at(tall ? 52 : 80, tall ? 540 : 58), right: tall ? 52 : 80, display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+      <div style={{ fontSize: tall ? 58 : 62, fontWeight: 750, letterSpacing: -1.5 }}>{title}</div>
+      <div style={{ fontSize: 28, color: C.grey, flexShrink: 0 }}>{page}</div>
+    </div>
+  );
   return (
-    <Stage style={{ padding: tall ? '120px 50px 0' : '58px 80px 0' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-        <div style={{ fontSize: tall ? 66 : 62, fontWeight: 750, letterSpacing: -1.5 }}>{title}</div>
-        <div style={{ fontSize: 28, color: C.grey, flexShrink: 0 }}>{page}</div>
+    <Stage>
+      {heading}
+      <CameraSpace />
+      <div style={tall ? at(52, 636) : at(80, 170)}>{code}</div>
+      <div style={tall ? at(52, 1184) : at(1216, 170)}>{out}</div>
+      <div style={tall ? at(95, 300) : at(84, 912)}><Mascot mood={mood} color={color} size={tall ? 150 : 100} /></div>
+      <div style={{ ...(tall ? at(52, 1660) : at(216, 906)), width: tall ? 976 : 932, height: tall ? 150 : 134, display: 'flex', alignItems: 'center' }}>{words}</div>
+    </Stage>
+  );
+};
+
+/** Opening and closing slide: big words, with the mascot clear of the camera. */
+export const Card = ({ small, title, children, mood, color }: { small: string; title: ReactNode; children: ReactNode; mood: Mood; color?: string }) => {
+  const tall = useTall();
+  return (
+    <Stage>
+      <CameraSpace />
+      <div style={{ position: 'absolute', left: tall ? 70 : 120, top: tall ? 700 : 210, width: tall ? 940 : 1500 }}>
+        <div style={{ fontSize: 40, color: C.grey, marginBottom: 24 }}>{small}</div>
+        <div style={{ fontSize: tall ? 108 : 120, fontWeight: 750, lineHeight: 1.05, letterSpacing: -4 }}>{title}</div>
+        <div style={{ fontSize: 46, marginTop: 36, lineHeight: 1.35, maxWidth: tall ? undefined : 1040 }}>{children}</div>
       </div>
-      <div style={{ display: 'flex', flexDirection: tall ? 'column' : 'row', gap: tall ? 28 : 36, marginTop: tall ? 40 : 38 }}>
-        <Panel title={file} width={box.code[0]!} height={box.code[1]!}><Code lines={lines} steps={steps} size={size} /></Panel>
-        <Panel title={resultTitle} width={box.out[0]!} height={box.out[1]!}>{result(box.out[0]!, box.out[1]!, tall)}</Panel>
-      </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 34, marginTop: tall ? 40 : 34 }}>
-        <Mascot mood={mood} color={color} size={tall ? 130 : 112} />
-        <div style={{ opacity: pop, fontSize: tall ? 42 : 40, fontWeight: 550, lineHeight: 1.3, maxWidth: tall ? 800 : 1560, textWrap: 'balance' }}>{note}</div>
-      </div>
+      <div style={{ position: 'absolute', left: tall ? 70 : 120, top: tall ? 1330 : 760 }}><Mascot mood={mood} color={color} size={tall ? 230 : 190} /></div>
     </Stage>
   );
 };

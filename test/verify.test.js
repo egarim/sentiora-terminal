@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const script = fileURLToPath(new URL('../scripts/verify.mjs', import.meta.url));
@@ -28,4 +28,18 @@ test('verify runs npm test by default and never installs anything', () => {
   const src = readFileSync(script, 'utf8');
   assert.match(src, /npm test=npm test/);
   assert.doesNotMatch(src, /npm (ci|install|i)\b['" ]/);
+});
+
+// Two test files sat here for days without any suite running them, and one of them would have been
+// red. A file counts as run when a script in package.json names it, or a file that does imports it.
+test('every test file is run by npm test', () => {
+  const root = new URL('../', import.meta.url);
+  const { scripts } = JSON.parse(readFileSync(new URL('package.json', root), 'utf8'));
+  const suites = [...scripts.test.matchAll(/npm run (test:[a-z]+)/g)].map(match => scripts[match[1]]).join(' ');
+  const files = readdirSync(new URL('test/', root)).filter(name => name.endsWith('.test.js'));
+  const named = files.filter(name => suites.includes(`test/${name}`));
+  const imported = named.flatMap(name => [...readFileSync(new URL(`test/${name}`, root), 'utf8').matchAll(/^import '\.\/([\w-]+\.test\.js)'/gm)].map(match => match[1]));
+  // Kept separate on purpose: test:ui, run on its own.
+  const elsewhere = files.filter(name => (scripts['test:ui'] ?? '').includes(`test/${name}`));
+  assert.deepEqual(files.filter(name => ![...named, ...imported, ...elsewhere].includes(name)), []);
 });

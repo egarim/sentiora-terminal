@@ -23,6 +23,7 @@ export type ShortcutAction =
   | 'focusLeft'
   | 'focusRight'
   | 'toggleHistory'
+  | 'toggleCommands'
   | 'toggleSettings'
   | 'showShortcuts';
 
@@ -66,6 +67,7 @@ export const SHORTCUTS: Shortcut[] = [
   { action: 'focusUp', label: 'Focus pane above', keys: 'Alt+Shift+Up', match: altShiftArrow('ArrowUp') },
   { action: 'focusDown', label: 'Focus pane below', keys: 'Alt+Shift+Down', match: altShiftArrow('ArrowDown') },
   { action: 'toggleHistory', label: 'Toggle recovered history panel', keys: 'Alt+H', match: alt('KeyH', 'h') },
+  { action: 'toggleCommands', label: 'Toggle command list', keys: 'Alt+B', match: alt('KeyB', 'b') },
   { action: 'toggleSettings', label: 'Toggle settings panel', keys: 'Alt+S', match: alt('KeyS', 's') },
   { action: 'showShortcuts', label: 'Keyboard shortcuts', keys: 'F1', match: event => event.key === 'F1' && !event.ctrlKey && !event.altKey && !event.metaKey },
 ];
