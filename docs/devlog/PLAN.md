@@ -1,6 +1,6 @@
 # Devlog plan: Sentiora films its own construction
 
-Status: **pilot made** (episode 1, `marketing/devlog/`), waiting for the owner's verdict on the tone.
+Status: **episodes 1 and 2 made** (`marketing/devlog/`), with a space for the owner's camera.
 
 ## The idea
 
@@ -29,6 +29,8 @@ minute, one idea per slide:
 - **Left:** the real code or diff, with the lines being discussed highlighted.
 - **Right:** what it does, as footage of the app or real command output.
 - **Below:** one sentence, with the mascot small beside it. It turns from grey to color when the fix lands.
+
+- **Camera:** the same empty box on every slide, for the owner's camera.
 
 The order is the problem, the cause, why it was missed, the fix, the proof, and what's next.
 
@@ -89,7 +91,7 @@ It films the app directly, so it doesn't wait for step 2.
 | Episode | Building work | Hook |
 | --- | --- | --- |
 | 1 | Connect #191 (colors and clickable paths), which was merged but never plugged in | "The terminal discovers color" |
-| 2 | Connect command blocks (#7) | "Also not plugged in" |
+| 2 | Connect command blocks (#7) | "Which command failed?" |
 | 3 | First mascot in the app (#7) | "It has a face now. This was a mistake." |
 | 4 | Mascot reacts to real command results (#7) | "It judges your exit codes" |
 | 5 | Linux verification run (#176) | "Does it work on another machine? A horror story" |
